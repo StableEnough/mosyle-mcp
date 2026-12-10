@@ -10,6 +10,6 @@ if ! command -v betterleaks >/dev/null 2>&1; then
         exit 1
     fi
 else
-    betterleaks git . --no-banner
+    betterleaks git . --no-banner --redact
 fi
 uv run pytest -q

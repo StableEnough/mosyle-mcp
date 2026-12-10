@@ -105,6 +105,17 @@ uv run ruff format . # format
 uv run mypy          # strict typecheck
 ```
 
+Enable the repo's git hooks once per clone (requires
+[betterleaks](https://github.com/betterleaks/betterleaks) on `PATH`):
+
+```bash
+git config core.hooksPath .githooks
+```
+
+pre-commit scans staged changes for secrets, then runs ruff + mypy; pre-push
+scans the full history and runs pytest. Both refuse to run without
+betterleaks (override: `BETTERLEAKS_SKIP=1`).
+
 ## Layout
 
 ```

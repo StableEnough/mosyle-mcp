@@ -1,7 +1,18 @@
 #!/bin/sh
-# Pre-commit: fast checks only (full CI-style suite stays manual/agent-run).
+# Pre-commit: staged secret scan + fast checks (full test suite runs in pre-push).
 set -e
 cd "$(git rev-parse --show-toplevel)"
+if ! command -v betterleaks >/dev/null 2>&1; then
+    if [ "${BETTERLEAKS_SKIP:-}" = "1" ]; then
+        echo "betterleaks not installed; BETTERLEAKS_SKIP=1 set, skipping secret scan" >&2
+    else
+        echo "betterleaks not installed; refusing to commit (install it, or set BETTERLEAKS_SKIP=1 to override)" >&2
+        exit 1
+    fi
+else
+    # Catch secrets before they enter a commit; --redact keeps them out of terminal logs.
+    betterleaks git --staged --no-banner --redact
+fi
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy

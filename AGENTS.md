@@ -56,6 +56,10 @@ uv run pytest          # all tests, no network allowed
 mypy runs in `strict = true`; new code must pass without ignores. Ruff enforces
 E/F/W/I/N/UP/B/SIM/ANN with 100-column lines.
 
+Git hooks live in `.githooks/` (`git config core.hooksPath .githooks` is set
+per checkout): pre-commit runs ruff + mypy; pre-push runs gitleaks (if
+installed) plus pytest.
+
 ## Testing conventions
 
 - API mocking goes through `tests/conftest.py:MosyleMock` (httpx2

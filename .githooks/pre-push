@@ -1,0 +1,10 @@
+#!/bin/sh
+# Pre-push: gitleaks secret scan + full test suite.
+set -e
+cd "$(git rev-parse --show-toplevel)"
+if command -v gitleaks >/dev/null 2>&1; then
+    gitleaks detect --source . --no-banner --redact
+else
+    echo "gitleaks not installed; skipping secret scan (brew install gitleaks)" >&2
+fi
+uv run pytest -q

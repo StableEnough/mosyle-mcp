@@ -138,9 +138,8 @@ else via pydantic `extra="allow"`.
 All confirmed by the mirror (2026-12-10 capture); none contradict the client,
 they are simply not exposed as tools yet:
 
-- `/devices` `shutdown_devices` — `devices` and/or `groups` arrays.
-- `/devices` `wipe_devices`/`restart_devices`/`change_to_limbo` also accept
-  an optional `groups` array (device group IDs) alongside `devices`.
+- `/devices` `shutdown_devices`, and the optional `groups` array on
+  wipe/restart/limbo/shutdown: implemented (commit 31a2e1e).
 - `/devices` `lock_device`: `devices`, `pincode` (6 digits), optional
   `lockmessage` — matches the client exactly.
 - `/users` `list_users` options: `idusers` (array[int]), `types`,

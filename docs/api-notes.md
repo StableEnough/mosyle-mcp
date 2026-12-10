@@ -1,9 +1,10 @@
 # Mosyle Business API — Evidence Notes
 
-Mosyle publishes **no public API documentation**. Every shape implemented in
-this repo is reconstructed from third-party evidence. This file records the
-sources and confidence per item so future changes can be weighed against the
-same trail.
+Mosyle's docs live only in the Business admin UI; the unofficial Markdown
+mirror at github.com/StableEnough/mosyle-business-api-docs (captured
+2026-12-10, 33 articles) is now the primary source. Where this file cited
+third-party clients before, the official mirror confirms or corrects them;
+corrections are noted per item below.
 
 Last researched: 2026-12-10.
 
@@ -23,24 +24,28 @@ Last researched: 2026-12-10.
 
 ### `POST /devices` — `operation: "list"`
 
-- Options with evidence: `os` (`mac`|`ios`|`tvos`|`visionos` — Business uses
-  `mac`, not Manager's `macos`), `serial_numbers`, `deviceudids`, `tags`,
-  `models`, `osversions`, `page`, `page_size`, `enrolldate_start`/`_end`.
-- Sources: terraform-provider-mosyle `data_source_devices.go` +
-  `resource_assignment.go`; PS-Mosyle `Get-MosyleDevice`; karpadiem gist.
-- Pagination: Mosyle reports **no total count**. Default page size observed
-  ~500 (runZero). Termination = empty page. Whether Business honors `page` is
-  not confirmed by any Business client in the wild — the client walks pages
-  and stops on a repeated page (runZero's no-progress guard).
-- Confidence: High for operation name and filters; Medium for paging options.
+- Options with evidence: `os` (required; `ios`|`mac`|`tvos`|`visionos`),
+  `serial_numbers`, `deviceudids`, `tags`, `models`, `osversions`, `page`
+  (default 1), `page_size` (default 50), `enrolldate_start`/`_end`,
+  `updatedate_start`/`_end`, `supervised`, `only_deviceudid`,
+  `specific_columns`. Official docs confirm `page`/`page_size` are honored
+  and 1-based (default 1) — the old "unconfirmed" caveat is resolved.
+- Sources: official mirror `docs/02-devices-list.md`; earlier:
+  terraform-provider-mosyle, PS-Mosyle, karpadiem gist, runZero.
+- Pagination: Mosyle reports **no total count** in the list response beyond
+  the row metadata (`rows`, `page`, `page_size`). The client walks pages and
+  stops on a repeated page.
+- Confidence: High.
 
 ### `POST /devices` — `operation: "update_device"`
 
-- Body: `serialnumber` + writable fields top-level (`asset_tag` best
-  documented; `notes` Business-only per snipe-it docblock; `department`/`room`
-  unverified — kept optional and unused by default).
-- Sources: karpadiem gist, snipe-it `MosyleBusinessAdapter::push()`.
-- Confidence: High for asset_tag; Low for department/room.
+- Body: `serialnumber` + writable fields top-level. Official docs document
+  `asset_tag` (array[string]), `tags` (array[string]), `device_name`,
+  `notes`, `lockmessage`. `department`/`room` remain unverified — kept
+  optional and unused by default.
+- Sources: official mirror `docs/03-devices-update.md`; earlier: karpadiem
+  gist, snipe-it.
+- Confidence: High for the documented fields; Low for department/room.
 
 ### `POST /devices` — `operation: "lock_device"`
 
@@ -119,18 +124,43 @@ else via pydantic `extra="allow"`.
 
 ## Known unknowns (do not guess)
 
-- Whether Business honors `page`/`page_size` options (no Business client sends
-  them in the wild; Manager v2 does).
-- Page numbering base (0-based per runZero, 1-based per snipe-it —
-  contradictory, unverified for Business).
-- Full writable-field set for `update_device` beyond `asset_tag`/`notes`.
+- Full writable-field set for `update_device` beyond the officially
+  documented ones.
 - Any apps/profiles/command endpoints (one AI-generated repo claims
   `GET /devices|/apps|/profiles` — contradicts the POST-only contract;
   excluded).
-- Webhook/event surface: none found.
+- Webhook/event surface: none found. The Mosyle Logs Stream API
+  (`businessapilogs.mosyle.com/v1`, endpoint `/logsstream`, admin-config
+  required) is a pull-based log stream, not a webhook.
+
+## Operations documented officially but not implemented
+
+All confirmed by the mirror (2026-12-10 capture); none contradict the client,
+they are simply not exposed as tools yet:
+
+- `/devices` `shutdown_devices` — `devices` and/or `groups` arrays.
+- `/devices` `wipe_devices`/`restart_devices`/`change_to_limbo` also accept
+  an optional `groups` array (device group IDs) alongside `devices`.
+- `/devices` `lock_device`: `devices`, `pincode` (6 digits), optional
+  `lockmessage` — matches the client exactly.
+- `/users` `list_users` options: `idusers` (array[int]), `types`,
+  `identifiers`, `idusergroups`, `names`, `name_like`, `emails`. The client's
+  single-user `id` option predates this doc and is unverified against it.
+- `/users` `create_user`/`update_user`; `/usergroups` create/update/add/
+  remove users; `/devicegroups` `get_info`, add/remove device.
+- `/adminlogs` — action logs list; body has **no `operation` key**: top-level
+  `page` (string) + `filter_options` (`start_date`, `end_date`, `idusers`);
+  response rows under `logs`.
+- `/logsstream` on `businessapilogs.mosyle.com/v1` — required `LogType`
+  array (zero_trust, action_logs, compliance, av, dns); separate admin
+  integration config.
+- Custom device variables/attributes (articles 12–18), activation lock,
+  lost mode, Cisco ISE (articles 31–32, 51–53).
 
 ## Sources
 
+- github.com/StableEnough/mosyle-business-api-docs (unofficial Markdown
+  mirror of the admin-UI docs, captured 2026-12-10; primary source)
 - github.com/JasonRobertson/PS-Mosyle (PowerShell; login, device list
   filters, lock/restart)
 - github.com/SMillerDev/terraform-provider-mosyle (Go; endpoints, operations,

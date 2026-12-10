@@ -1,8 +1,9 @@
 """Typed, async client for the Mosyle Business API.
 
 The Mosyle Business API (https://businessapi.mosyle.com/v1) is a POST-per-
-operation JSON API. Mosyle publishes no public reference; the shapes encoded
-here come from third-party clients that talk to the live API:
+operation JSON API. Official docs exist only in the Business admin UI; an
+unofficial Markdown mirror (github.com/StableEnough/mosyle-business-api-docs)
+plus third-party clients confirm the shapes encoded here:
 
 - PS-Mosyle (PowerShell): login flow, device list filters, lock/restart
 - terraform-provider-mosyle (Go): devices/users/devicegroups/usergroups

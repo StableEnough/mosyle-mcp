@@ -2,9 +2,14 @@
 # Pre-push: betterleaks secret scan + full test suite.
 set -e
 cd "$(git rev-parse --show-toplevel)"
-if command -v betterleaks >/dev/null 2>&1; then
-    betterleaks git . --no-banner
+if ! command -v betterleaks >/dev/null 2>&1; then
+    if [ "${BETTERLEAKS_SKIP:-}" = "1" ]; then
+        echo "betterleaks not installed; BETTERLEAKS_SKIP=1 set, skipping secret scan" >&2
+    else
+        echo "betterleaks not installed; refusing to push (install it, or set BETTERLEAKS_SKIP=1 to override)" >&2
+        exit 1
+    fi
 else
-    echo "betterleaks not installed; skipping secret scan" >&2
+    betterleaks git . --no-banner
 fi
 uv run pytest -q

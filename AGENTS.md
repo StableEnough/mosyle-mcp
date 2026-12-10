@@ -57,8 +57,8 @@ mypy runs in `strict = true`; new code must pass without ignores. Ruff enforces
 E/F/W/I/N/UP/B/SIM/ANN with 100-column lines.
 
 Git hooks live in `.githooks/` (`git config core.hooksPath .githooks` is set
-per checkout): pre-commit runs ruff + mypy; pre-push runs betterleaks (if
-installed) plus pytest.
+per checkout): pre-commit runs ruff + mypy; pre-push runs betterleaks plus
+pytest — pushes are refused if betterleaks is missing (override: `BETTERLEAKS_SKIP=1`).
 
 ## Testing conventions
 

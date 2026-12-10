@@ -117,7 +117,7 @@ async def test_login_captures_bearer_and_uses_it() -> None:
     async with make_client(mock, email="admin@example.com", password="pw") as client:
         result = await client.login()
         assert result.email == "admin@example.com"
-        assert (result.userid or str(result.model_extra.get("UserID"))) == "42"
+        assert result.userid == "42"
         await client.list_devices()
     assert mock.bodies[0] == {"email": "admin@example.com", "password": "pw"}
 
@@ -349,3 +349,87 @@ async def test_expired_session_relogin_retries_once() -> None:
     assert devices == []
     assert login_calls["n"] == 2  # initial login + one re-login after expiry
     assert op_calls["n"] == 2
+
+
+async def test_transient_login_failure_retried_next_call() -> None:
+    """A failed /login must not wedge session auth: the next call retries."""
+    login_calls = {"n": 0}
+
+    def login_route(req: httpx2.Request) -> httpx2.Response:
+        login_calls["n"] += 1
+        if login_calls["n"] == 1:
+            return httpx2.Response(503, json={"error": "temporarily down"})
+        return httpx2.Response(200, json={}, headers={"Authorization": "Bearer S1"})
+
+    mock = MosyleMock({"/v1/login": login_route, "/v1/devices": mosyle_ok([{"devices": []}])})
+    client = make_client(mock, email="admin@example.com", password="pw")
+    with pytest.raises(MosyleAPIError):
+        await client.list_devices()
+    devices = await client.list_devices()
+    assert devices == []
+    assert login_calls["n"] == 2
+    await client.aclose()
+
+
+async def test_relogin_without_bearer_rearms_for_next_call() -> None:
+    """After an expiry re-login that drops the bearer, the next call retries login."""
+    login_calls = {"n": 0}
+
+    def login_route(req: httpx2.Request) -> httpx2.Response:
+        login_calls["n"] += 1
+        if login_calls["n"] == 1:
+            return httpx2.Response(200, json={}, headers={"Authorization": "Bearer S1"})
+        # Re-login after expiry: 200 but no Authorization header.
+        return httpx2.Response(200, json={})
+
+    op_calls = {"n": 0}
+
+    def op_route(req: httpx2.Request) -> httpx2.Response:
+        op_calls["n"] += 1
+        if op_calls["n"] == 1:
+            return httpx2.Response(401, json={"error": "session expired"})
+        if op_calls["n"] == 2:
+            return httpx2.Response(401, json={"error": "session expired"})
+        return httpx2.Response(200, json=mosyle_ok([{"devices": []}]))
+
+    mock = MosyleMock({"/v1/login": login_route, "/v1/devices": op_route})
+    client = make_client(mock, email="admin@example.com", password="pw")
+    with pytest.raises(MosyleAuthError):
+        await client.list_devices()  # retry with Basic-style headers 401s again
+    devices = await client.list_devices()  # sentinel re-armed: fresh login
+    assert devices == []
+    assert login_calls["n"] == 3
+    await client.aclose()
+
+
+async def test_device_row_with_int_userid_is_not_dropped() -> None:
+    """Mosyle emits some ids as ints; a strict str field would drop the row."""
+    row = {**DEVICE_ROW, "userid": 4837209}
+    mock = MosyleMock({"/v1/devices": mosyle_ok([{"devices": [row]}])})
+    async with make_client(mock) as client:
+        devices = await client.list_devices()
+    assert len(devices) == 1
+    assert devices[0].userid == "4837209"
+
+
+async def test_device_row_with_overflow_epoch_is_not_dropped() -> None:
+    """Out-of-range date_* values degrade to None instead of dropping the row."""
+    row = {**DEVICE_ROW, "date_enroll": "99999999999999999999"}
+    mock = MosyleMock({"/v1/devices": mosyle_ok([{"devices": [row]}])})
+    async with make_client(mock) as client:
+        devices = await client.list_devices()
+    assert len(devices) == 1
+    assert devices[0].date_enroll is None
+
+
+async def test_operation_result_tolerates_non_int_paging_metadata() -> None:
+    """Write ops with object-valued metadata must not raise after success."""
+    from mosyle_mcp.models import OperationResult
+
+    body = {"status": "OK", "response": [{"rows": {"affected": 1}, "page": None}]}
+    mock = MosyleMock({"/v1/devices": (200, body)})
+    async with make_client(mock) as client:
+        result = await client.wipe_devices(["U1"])
+    assert isinstance(result, OperationResult)
+    assert result.rows is None
+    assert result.status == "OK"

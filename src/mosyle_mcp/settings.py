@@ -24,15 +24,26 @@ from .client import DEFAULT_BASE_URL
 from .errors import MosyleAuthError
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, repr=False)
 class Settings:
-    """Validated server configuration."""
+    """Validated server configuration.
+
+    Custom ``__repr__``: the default dataclass repr would print the access
+    token and password, so any future logging of this object would leak them.
+    """
 
     access_token: str
     email: str | None = None
     password: str | None = None
     base_url: str = DEFAULT_BASE_URL
     timeout: float = 30.0
+
+    def __repr__(self) -> str:
+        return (
+            f"Settings(base_url={self.base_url!r}, timeout={self.timeout}, "
+            f"token_configured={bool(self.access_token)}, "
+            f"session_auth={bool(self.email and self.password)})"
+        )
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> Settings:
@@ -46,7 +57,7 @@ class Settings:
                 "> Mosyle API Integration, then export it before starting the server."
             )
         email = (source.get("MOSYLE_EMAIL") or "").strip() or None
-        password = (source.get("MOSYLE_PASSWORD") or "").strip() or None
+        password = source.get("MOSYLE_PASSWORD") or None
         if bool(email) != bool(password):
             raise MosyleAuthError(
                 "MOSYLE_EMAIL and MOSYLE_PASSWORD must be set together "

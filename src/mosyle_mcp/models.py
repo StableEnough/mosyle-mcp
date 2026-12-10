@@ -18,7 +18,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
 OSFamily = Literal["mac", "ios", "tvos", "visionos"]
 
@@ -39,7 +39,12 @@ def _epoch_to_iso(value: Any) -> str | None:
         return None
     if seconds <= 0:
         return None
-    return datetime.fromtimestamp(seconds, tz=UTC).isoformat()
+    try:
+        return datetime.fromtimestamp(seconds, tz=UTC).isoformat()
+    except (OverflowError, OSError, ValueError):
+        # Out-of-range epochs degrade to None like every other bad input;
+        # raising here would silently drop the whole device row.
+        return None
 
 
 class Device(_Lenient):
@@ -61,6 +66,7 @@ class Device(_Lenient):
     device_model_name: str | None = None
     model_name: str | None = None
     userid: str | None = None
+
     status: str | None = None
     device_type: str | None = None
     tags: str | None = None
@@ -89,6 +95,13 @@ class Device(_Lenient):
     date_last_push: str | None = None
     date_lastlogin: str | None = None
     date_info: str | None = None
+
+    @field_validator("deviceudid", "serial_number", "userid", mode="before")
+    @classmethod
+    def _stringify_ids(cls, value: Any) -> str | None:
+        # Mosyle emits some ids (notably userid) as ints; strict str fields
+        # would drop the entire row, so coerce instead.
+        return None if value is None else str(value)
 
     @field_validator(
         "date_enroll",
@@ -154,7 +167,7 @@ class LoginResult(_Lenient):
     """Body of ``POST /login``; the session token itself rides in headers."""
 
     email: str | None = None
-    userid: str | None = None
+    userid: str | None = Field(default=None, validation_alias=AliasChoices("userid", "UserID"))
 
     @field_validator("userid", mode="before")
     @classmethod
@@ -176,6 +189,18 @@ class OperationResult(_Lenient):
     page: int | None = None
     page_size: int | None = None
     entries: list[dict[str, Any]] = Field(default_factory=list)
+
+    @field_validator("rows", "page", "page_size", mode="before")
+    @classmethod
+    def _lenient_int(cls, value: Any) -> int | None:
+        # Undocumented write-op envelopes sometimes carry non-int metadata;
+        # degrade to None rather than failing a successful API call.
+        if isinstance(value, bool) or value is None:
+            return None
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return None
 
 
 class ServerStatus(_Lenient):

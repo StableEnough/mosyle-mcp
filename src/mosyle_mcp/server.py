@@ -105,14 +105,20 @@ def create_server(
             OSFamily | None, Field(description="OS family filter: mac, ios, tvos, visionos")
         ] = None,
         serial_numbers: Annotated[
-            list[str] | None, Field(description="Filter by serial numbers")
+            list[str] | None, Field(description="Filter by serial numbers", max_length=1000)
         ] = None,
         deviceudids: Annotated[
-            list[str] | None, Field(description="Filter by device UDIDs")
+            list[str] | None, Field(description="Filter by device UDIDs", max_length=1000)
         ] = None,
-        tags: Annotated[list[str] | None, Field(description="Filter by tags")] = None,
-        models: Annotated[list[str] | None, Field(description="Filter by device models")] = None,
-        osversions: Annotated[list[str] | None, Field(description="Filter by OS versions")] = None,
+        tags: Annotated[
+            list[str] | None, Field(description="Filter by tags", max_length=1000)
+        ] = None,
+        models: Annotated[
+            list[str] | None, Field(description="Filter by device models", max_length=1000)
+        ] = None,
+        osversions: Annotated[
+            list[str] | None, Field(description="Filter by OS versions", max_length=1000)
+        ] = None,
         page: Annotated[
             int | None, Field(description="Page number (base 0 or 1, see docs)")
         ] = None,
@@ -180,8 +186,16 @@ def create_server(
         Returns None when no device matches.
         """
         devices = await mosyle.list_devices(serial_numbers=[identifier])
-        if not devices:
+        if not devices or identifier not in (
+            devices[0].serial_number or "",
+            devices[0].deviceudid or "",
+        ):
             devices = await mosyle.list_devices(deviceudids=[identifier])
+        if devices and identifier not in (
+            devices[0].serial_number or "",
+            devices[0].deviceudid or "",
+        ):
+            return None
         return devices[0] if devices else None
 
     @mcp.tool(
@@ -212,7 +226,9 @@ def create_server(
     )
     @_wrap_client_errors
     async def lock_device(
-        deviceudids: Annotated[list[str], Field(description="Device UDIDs to lock", min_length=1)],
+        deviceudids: Annotated[
+            list[str], Field(description="Device UDIDs to lock", min_length=1, max_length=1000)
+        ],
         pin_code: Annotated[str, Field(description="6-digit passcode", pattern=r"^\d{6}$")],
         message: Annotated[
             str | None, Field(description="Message shown on the locked device")
@@ -228,7 +244,7 @@ def create_server(
     @_wrap_client_errors
     async def restart_devices(
         deviceudids: Annotated[
-            list[str], Field(description="Device UDIDs to restart", min_length=1)
+            list[str], Field(description="Device UDIDs to restart", min_length=1, max_length=1000)
         ],
     ) -> OperationResult:
         """Restart one or more managed devices."""
@@ -244,7 +260,9 @@ def create_server(
     )
     @_wrap_client_errors
     async def wipe_devices(
-        deviceudids: Annotated[list[str], Field(description="Device UDIDs to wipe", min_length=1)],
+        deviceudids: Annotated[
+            list[str], Field(description="Device UDIDs to wipe", min_length=1, max_length=1000)
+        ],
         confirm: Annotated[
             bool, Field(description="Must be true to proceed; wiping erases devices")
         ] = False,
@@ -271,7 +289,8 @@ def create_server(
     @_wrap_client_errors
     async def change_to_limbo(
         deviceudids: Annotated[
-            list[str], Field(description="Device UDIDs to move to limbo", min_length=1)
+            list[str],
+            Field(description="Device UDIDs to move to limbo", min_length=1, max_length=1000),
         ],
         confirm: Annotated[bool, Field(description="Must be true to proceed")] = False,
     ) -> OperationResult:
@@ -297,7 +316,11 @@ def create_server(
             list[
                 Annotated[dict[str, str], Field(description='{"iduser": ..., "serialnumber": ...}')]
             ],
-            Field(description="Assignments pairing user ids with device serials", min_length=1),
+            Field(
+                description="Assignments pairing user ids with device serials",
+                min_length=1,
+                max_length=1000,
+            ),
         ],
     ) -> OperationResult:
         """Assign users to devices (user-based enrollment pairing)."""

@@ -86,6 +86,88 @@ async def test_wipe_with_confirm_calls_api() -> None:
     assert mock.bodies[0]["operation"] == "wipe_devices"
 
 
+async def test_limbo_requires_confirm() -> None:
+    mock = MosyleMock({"/v1/devices": mosyle_ok([])})
+    server = build_server(mock)
+    async with Client(server) as client:
+        with pytest.raises(ToolError, match="confirm=true"):
+            await client.call_tool("change_to_limbo", {"deviceudids": ["U1"]})
+    assert mock.requests == []
+
+
+async def test_limbo_with_confirm_calls_api() -> None:
+    mock = MosyleMock({"/v1/devices": mosyle_ok([])})
+    server = build_server(mock)
+    async with Client(server) as client:
+        result = await client.call_tool("change_to_limbo", {"deviceudids": ["U1"], "confirm": True})
+    assert result.structured_content is not None
+    assert mock.bodies[0]["operation"] == "change_to_limbo"
+
+
+async def test_assign_device_user_canonical_keys() -> None:
+    mock = MosyleMock({"/v1/devices": mosyle_ok([])})
+    server = build_server(mock)
+    async with Client(server) as client:
+        await client.call_tool(
+            "assign_device_user", {"assignments": [{"iduser": "u1", "serialnumber": "S1"}]}
+        )
+    assert mock.bodies[0]["assign"] == [{"iduser": "u1", "serialnumber": "S1"}]
+
+
+async def test_assign_device_user_missing_keys_raises() -> None:
+    mock = MosyleMock({"/v1/devices": mosyle_ok([])})
+    server = build_server(mock)
+    async with Client(server) as client:
+        with pytest.raises(ToolError, match="iduser"):
+            await client.call_tool("assign_device_user", {"assignments": [{"iduser": "u1"}]})
+    assert mock.requests == []
+
+
+async def test_get_device_rejects_mismatched_serial() -> None:
+    """A serial-filtered response containing a different device must not be returned."""
+    mock = MosyleMock(
+        {
+            "/v1/devices": lambda req: httpx2.Response(
+                200,
+                json=mosyle_ok(
+                    [
+                        {
+                            "devices": [
+                                {**DEVICE_ROW, "deviceudid": "UDID-A", "serial_number": "SER-A"}
+                            ]
+                        }
+                    ]
+                ),
+            )
+        }
+    )
+    server = build_server(mock)
+    async with Client(server) as client:
+        result = await client.call_tool("get_device", {"identifier": "ZZZ"})
+    assert (result.structured_content or {}).get("result") is None
+
+
+async def test_write_tool_annotations() -> None:
+    server = build_server(MosyleMock())
+    async with Client(server) as client:
+        tools = await client.list_tools()
+    by_name = {t.name: t for t in tools}
+    expected = {
+        "update_device": (False, True),
+        "lock_device": (False, True),
+        "restart_devices": (False, False),
+        "wipe_devices": (True, False),
+        "change_to_limbo": (True, True),
+        "assign_device_user": (False, True),
+        "create_user": (False, False),
+    }
+    for name, (destructive, idempotent) in expected.items():
+        ann = by_name[name].annotations
+        assert ann is not None, name
+        assert ann.destructive_hint is destructive, name
+        assert ann.idempotent_hint is idempotent, name
+
+
 async def test_lock_pin_validation() -> None:
     mock = MosyleMock({"/v1/devices": mosyle_ok([])})
     server = build_server(mock)

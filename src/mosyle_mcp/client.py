@@ -88,6 +88,10 @@ class MosyleClient:
             base_url=self._base_url,
             timeout=timeout,
             headers={"User-Agent": _USER_AGENT, "Accept": "application/json"},
+            # Pin the redirect posture: following redirects could leak the
+            # accesstoken header to a redirect target (httpx2 only strips
+            # Authorization on cross-origin redirects).
+            follow_redirects=False,
         )
         self._owns_client = client is None
 
@@ -103,19 +107,21 @@ class MosyleClient:
             await self._client.aclose()
 
     async def ensure_session(self) -> None:
-        """Log in once if admin credentials are configured.
+        """Log in if admin credentials are configured and no session exists.
 
         Called automatically before the first operation so tools work without
         the caller managing the context manager. Serialized with a lock:
-        concurrent first calls must not double-POST /login. A login that
-        returns no session token (Basic-auth fallback tenants) is not
-        retried — the attempt happens exactly once.
+        concurrent first calls must not double-POST /login. The sentinel is
+        set only after a successful login, so a transient /login failure is
+        retried on the next call instead of wedging session auth; a login
+        that succeeds without a session token (Basic-fallback tenants) is
+        not retried.
         """
         if self._email and self._password and not self._login_attempted:
             async with self._login_lock:
                 if not self._login_attempted:
-                    self._login_attempted = True
                     await self.login()
+                    self._login_attempted = True
 
     # ------------------------------------------------------------------ auth
 
@@ -165,9 +171,14 @@ class MosyleClient:
             and self._session_bearer is not None
         ):
             # Session token expired: re-login once and retry the operation.
+            # If the re-login yields no bearer, re-arm the sentinel so the
+            # next call can try the session flow again instead of 401ing
+            # forever on Basic auth.
             self._session_bearer = None
             self._login_attempted = False
             await self.ensure_session()
+            if self._session_bearer is None:
+                self._login_attempted = False
             response = await self._client.post(path, headers=self._auth_headers(), json=payload)
         raise_for_response(response)
         return _json_or_empty(response)

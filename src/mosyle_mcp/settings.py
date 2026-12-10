@@ -1,0 +1,68 @@
+"""Configuration for the Mosyle MCP server, from environment variables.
+
+Required:
+    MOSYLE_ACCESS_TOKEN  API token (JWT) from the Mosyle Business admin
+                         console (Organization > Integrations > Mosyle API
+                         Integration).
+
+Optional:
+    MOSYLE_EMAIL         Admin account email. When set together with
+                         MOSYLE_PASSWORD, the server logs in via POST /login
+                         and uses the session bearer token.
+    MOSYLE_PASSWORD      Admin account password.
+    MOSYLE_BASE_URL      API base URL (default https://businessapi.mosyle.com/v1).
+    MOSYLE_TIMEOUT       Per-request timeout in seconds (default 30).
+"""
+
+from __future__ import annotations
+
+import math
+import os
+from dataclasses import dataclass
+
+from .client import DEFAULT_BASE_URL
+from .errors import MosyleAuthError
+
+
+@dataclass(frozen=True)
+class Settings:
+    """Validated server configuration."""
+
+    access_token: str
+    email: str | None = None
+    password: str | None = None
+    base_url: str = DEFAULT_BASE_URL
+    timeout: float = 30.0
+
+    @classmethod
+    def from_env(cls, env: dict[str, str] | None = None) -> Settings:
+        """Build settings from environment variables (or an override mapping)."""
+        source = env if env is not None else os.environ
+        token = (source.get("MOSYLE_ACCESS_TOKEN") or "").strip()
+        if not token:
+            raise MosyleAuthError(
+                "MOSYLE_ACCESS_TOKEN is not set. Create an API token in the "
+                "Mosyle Business admin console under Organization > Integrations "
+                "> Mosyle API Integration, then export it before starting the server."
+            )
+        email = (source.get("MOSYLE_EMAIL") or "").strip() or None
+        password = (source.get("MOSYLE_PASSWORD") or "").strip() or None
+        if bool(email) != bool(password):
+            raise MosyleAuthError(
+                "MOSYLE_EMAIL and MOSYLE_PASSWORD must be set together "
+                "(session-based authentication), or both omitted (token-only auth)."
+            )
+        base_url = (source.get("MOSYLE_BASE_URL") or "").strip() or DEFAULT_BASE_URL
+        try:
+            timeout = float(source.get("MOSYLE_TIMEOUT", "30"))
+        except ValueError as exc:
+            raise MosyleAuthError(f"MOSYLE_TIMEOUT must be a number: {exc}") from exc
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise MosyleAuthError("MOSYLE_TIMEOUT must be a positive finite number")
+        return cls(
+            access_token=token,
+            email=email,
+            password=password,
+            base_url=base_url,
+            timeout=timeout,
+        )

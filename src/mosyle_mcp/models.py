@@ -1,0 +1,187 @@
+"""Pydantic models for the Mosyle Business API.
+
+Mosyle publishes no public API reference, so field evidence comes from
+third-party integrations (PS-Mosyle, terraform-provider-mosyle, runZero,
+community scripts) that talk to the live API. Consequences for this module:
+
+- Models are *lenient by design*: unknown fields are kept in ``extra`` rather
+  than dropped or rejected, and field types are ``str | None`` where the
+  evidence is thin. A strict model would turn a schema guess into a runtime
+  crash on real tenant data.
+- Device rows are a flat dict with dozens of keys whose names vary by OS
+  family; :class:`Device` exposes the well-evidenced subset and preserves
+  everything else under ``extra``.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+OSFamily = Literal["mac", "ios", "tvos", "visionos"]
+
+
+class _Lenient(BaseModel):
+    """Base model: tolerate unknown keys and null-heavy payloads."""
+
+    model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+
+def _epoch_to_iso(value: Any) -> str | None:
+    """Mosyle date_* fields are unix epoch seconds (as str or int)."""
+    if value is None or value == "":
+        return None
+    try:
+        seconds = int(value)
+    except (TypeError, ValueError):
+        return None
+    if seconds <= 0:
+        return None
+    return datetime.fromtimestamp(seconds, tz=UTC).isoformat()
+
+
+class Device(_Lenient):
+    """A managed Apple device row from the ``list`` operation.
+
+    Only the fields with third-party evidence are declared; every other key
+    the API returned is preserved in ``extra`` (access via ``model_extra()``).
+    """
+
+    deviceudid: str | None = None
+    serial_number: str | None = None
+    device_name: str | None = None
+    hostname: str | None = None
+    localhostname: str | None = None
+    os: str | None = None
+    osversion: str | None = None
+    buildversion: str | None = None
+    device_model: str | None = None
+    device_model_name: str | None = None
+    model_name: str | None = None
+    userid: str | None = None
+    status: str | None = None
+    device_type: str | None = None
+    tags: str | None = None
+    asset_tag: str | None = None
+    wifi_mac_address: str | None = None
+    ethernet_mac_address: str | None = None
+    bluetooth_mac_address: str | None = None
+    last_lan_ip: str | None = None
+    last_ip_beat: str | None = None
+    imei: str | None = None
+    meid: str | None = None
+    carrier: str | None = None
+    total_disk: str | None = None
+    available_disk: str | None = None
+    battery: str | None = None
+    is_supervised: bool | None = None
+    is_deleted: bool | None = None
+    is_muted: bool | None = None
+    needosupdate: str | None = None
+    lostmode_status: str | None = None
+    vpn_status: str | None = None
+    activation_bypass: str | None = None
+
+    date_enroll: str | None = None
+    date_last_beat: str | None = None
+    date_last_push: str | None = None
+    date_lastlogin: str | None = None
+    date_info: str | None = None
+
+    @field_validator(
+        "date_enroll",
+        "date_last_beat",
+        "date_last_push",
+        "date_lastlogin",
+        "date_info",
+        mode="before",
+    )
+    @classmethod
+    def _convert_epoch(cls, value: Any) -> str | None:
+        return _epoch_to_iso(value)
+
+    @property
+    def display_name(self) -> str:
+        return (
+            self.device_name
+            or self.hostname
+            or self.serial_number
+            or self.deviceudid
+            or "(unknown)"
+        )
+
+    @property
+    def identifier(self) -> str | None:
+        """Best available unique id (deviceudid preferred, serial fallback)."""
+        return self.deviceudid or self.serial_number
+
+
+class User(_Lenient):
+    """A Mosyle user row from the ``list_users`` operation."""
+
+    iduser: str | None = None
+    identifier: str | None = None
+    email: str | None = None
+    name: str | None = None
+    type: str | None = None
+    code: str | None = None
+    is_removed: bool | None = None
+
+    @property
+    def display_name(self) -> str:
+        return self.name or self.email or self.identifier or self.iduser or "(unknown)"
+
+
+class DeviceGroup(_Lenient):
+    """A device group row from the ``list_devicegroup`` operation."""
+
+    id: str | None = None
+    name: str | None = None
+    os: str | None = None
+    device_count: int | None = None
+
+
+class UserGroup(_Lenient):
+    """A user group row from the ``list_usergroup`` operation."""
+
+    id: str | None = None
+    name: str | None = None
+
+
+class LoginResult(_Lenient):
+    """Body of ``POST /login``; the session token itself rides in headers."""
+
+    email: str | None = None
+    userid: str | None = None
+
+    @field_validator("userid", mode="before")
+    @classmethod
+    def _stringify_userid(cls, value: Any) -> str | None:
+        # PS-Mosyle observed both ``UserID`` (int) spellings.
+        return None if value is None else str(value)
+
+
+class OperationResult(_Lenient):
+    """Generic result for write operations (update/lock/restart/assign/...).
+
+    Mosyle write operations return ``{"status": "OK", "response": [...]}``
+    with shape-dependent content; we surface the raw response entries and
+    paging metadata rather than guessing a schema.
+    """
+
+    status: str = "OK"
+    rows: int | None = None
+    page: int | None = None
+    page_size: int | None = None
+    entries: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class ServerStatus(_Lenient):
+    """Result of the ``mosyle_status`` tool; never contains the token."""
+
+    base_url: str
+    session_auth: bool
+    token_configured: bool
+    timeout: float

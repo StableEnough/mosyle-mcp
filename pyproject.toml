@@ -1,0 +1,54 @@
+[project]
+name = "mosyle-mcp"
+version = "0.1.0"
+description = "MCP server for the Mosyle Business API (Apple device management)"
+authors = [
+    { name = "StableEnough", email = "297277851+StableEnough@users.noreply.github.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "fastmcp>=4.2",
+    "httpx2>=2.18",
+    "pydantic>=2.14",
+]
+
+[project.scripts]
+mosyle-mcp = "mosyle_mcp:main"
+
+[build-system]
+requires = ["uv_build>=0.13.0,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "mypy>=1.14",
+    "pytest>=8",
+    "pytest-asyncio>=1",
+    "ruff>=0.17.6",
+]
+
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["src"]
+
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "B", "SIM", "ANN"]
+ignore = ["ANN401"]
+
+
+[tool.ruff.format]
+quote-style = "double"

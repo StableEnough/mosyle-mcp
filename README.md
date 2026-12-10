@@ -63,8 +63,9 @@ export MOSYLE_PASSWORD="***"
 ```
 
 With both set, the server performs `POST /login` before the first API
-operation and uses the returned session bearer token. Without them it uses
-token-only auth (the `accesstoken` header alone).
+operation and uses the returned session bearer token; a transient login
+failure is retried on the next call. Without them it uses token-only
+auth (the `accesstoken` header alone).
 
 Optional overrides:
 

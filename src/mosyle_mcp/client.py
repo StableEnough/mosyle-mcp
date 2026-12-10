@@ -90,9 +90,17 @@ class MosyleClient:
             headers={"User-Agent": _USER_AGENT, "Accept": "application/json"},
             # Pin the redirect posture: following redirects could leak the
             # accesstoken header to a redirect target (httpx2 only strips
-            # Authorization on cross-origin redirects).
+            # Authorization on cross-origin redirects). trust_env=False so
+            # ambient HTTP(S)_PROXY variables cannot route credentials
+            # through an unknown proxy.
             follow_redirects=False,
+            trust_env=False,
         )
+        if client is not None:
+            # Injected clients (tests) keep the redirect invariant; httpx2's
+            # trust_env is a read-only property, so env-proxy posture is the
+            # caller's responsibility there.
+            client.follow_redirects = False
         self._owns_client = client is None
 
     async def __aenter__(self) -> MosyleClient:
@@ -115,7 +123,8 @@ class MosyleClient:
         set only after a successful login, so a transient /login failure is
         retried on the next call instead of wedging session auth; a login
         that succeeds without a session token (Basic-fallback tenants) is
-        not retried.
+        not retried by this method, though the 401 retry path in ``_post``
+        re-arms the sentinel if a later re-login drops the bearer.
         """
         if self._email and self._password and not self._login_attempted:
             async with self._login_lock:

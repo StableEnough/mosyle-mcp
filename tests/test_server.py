@@ -55,6 +55,47 @@ async def test_tools_registered_with_schemas() -> None:
     assert by_name["list_devices"].output_schema is not None
 
 
+async def test_list_tool_bounds_in_schema() -> None:
+    """List inputs are capped at 1000 items; the cap must not be dropped."""
+    server = build_server(MosyleMock())
+    async with Client(server) as client:
+        tools = await client.list_tools()
+    by_name = {t.name: t for t in tools}
+    schema = by_name["wipe_devices"].input_schema or {}
+    props = schema.get("properties", {})
+    # wipe_devices carries both minItems and maxItems on deviceudids.
+    udids = props["deviceudids"]
+    assert udids.get("minItems") == 1
+    assert udids.get("maxItems") == 1000
+    # list_devices filters are nullable lists; maxItems nests under anyOf.
+    tags = by_name["list_devices"].input_schema["properties"]["tags"]
+    any_of = tags.get("anyOf", [tags])
+    assert any(isinstance(item.get("maxItems"), int) for item in any_of)
+
+
+async def test_injected_client_redirect_invariant() -> None:
+    """Injected clients get follow_redirects=False; self-built clients pin trust_env=False."""
+    import httpx2
+
+    from mosyle_mcp.client import MosyleClient
+
+    injected = httpx2.AsyncClient(
+        base_url="https://businessapi.mosyle.com/v1",
+        transport=MosyleMock().client(),
+        follow_redirects=True,
+        trust_env=True,
+    )
+    mosyle = MosyleClient("tok***", client=injected)
+    assert mosyle._client is injected
+    assert injected.follow_redirects is False
+    # trust_env is read-only on httpx2 clients; injected-client posture is
+    # the caller's responsibility. Self-built clients pin it at construction.
+    owned = MosyleClient("tok***")
+    assert owned._client.follow_redirects is False
+    assert owned._client.trust_env is False
+    await owned.aclose()
+
+
 async def test_list_devices_tool_roundtrip() -> None:
     mock = MosyleMock({"/v1/devices": mosyle_ok([{"devices": [DEVICE_ROW]}])})
     server = build_server(mock)
@@ -195,24 +236,28 @@ async def test_status_tool_never_leaks_token() -> None:
 
 
 async def test_get_device_falls_back_to_udid() -> None:
-    mock = MosyleMock(
-        {
-            "/v1/devices": lambda req: httpx2.Response(
-                200,
-                json=mosyle_ok(
-                    [{"devices": [{**DEVICE_ROW, "deviceudid": "UDID-9"}]}]
-                    if b"UDID-9" in req.content
-                    else [{"devices": []}]
-                ),
+    def route(req: httpx2.Request) -> httpx2.Response:
+        import json
+
+        options = json.loads(req.content).get("options", {})
+        # The UDID is not a valid serial: the serial query must come back
+        # empty so the tool falls back to the deviceudids query.
+        if "deviceudids" in options and "UDID-9" in options["deviceudids"]:
+            return httpx2.Response(
+                200, json=mosyle_ok([{"devices": [{**DEVICE_ROW, "deviceudid": "UDID-9"}]}])
             )
-        }
-    )
+        return httpx2.Response(200, json=mosyle_ok([{"devices": []}]))
+
+    mock = MosyleMock({"/v1/devices": route})
     server = build_server(mock)
     async with Client(server) as client:
         result = await client.call_tool("get_device", {"identifier": "UDID-9"})
     device = (result.structured_content or {}).get("result")
     assert isinstance(device, dict)
     assert device["deviceudid"] == "UDID-9"
+    # Query order: serial filter first, UDID filter second.
+    assert mock.bodies[0]["options"] == {"serial_numbers": ["UDID-9"]}
+    assert mock.bodies[1]["options"] == {"deviceudids": ["UDID-9"]}
 
 
 async def test_assign_device_user_normalizes_keys() -> None:

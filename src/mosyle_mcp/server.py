@@ -183,7 +183,9 @@ def create_server(
     ) -> Device | None:
         """Fetch a single device by serial number or UDID.
 
-        Returns None when no device matches.
+        Returns None when no device matches, and also when the API ignores
+        the filter and returns a device whose serial/UDID differs from the
+        requested identifier (the returned row is verified before use).
         """
         devices = await mosyle.list_devices(serial_numbers=[identifier])
         if not devices or identifier not in (

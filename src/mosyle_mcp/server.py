@@ -246,11 +246,36 @@ def create_server(
     @_wrap_client_errors
     async def restart_devices(
         deviceudids: Annotated[
-            list[str], Field(description="Device UDIDs to restart", min_length=1, max_length=1000)
-        ],
+            list[str] | None,
+            Field(description="Device UDIDs to restart", max_length=1000),
+        ] = None,
+        groups: Annotated[
+            list[str] | None, Field(description="Device group IDs to restart", max_length=1000)
+        ] = None,
     ) -> OperationResult:
-        """Restart one or more managed devices."""
-        return await mosyle.restart_devices(deviceudids)
+        """Restart one or more managed devices, by UDID and/or device group."""
+        return await mosyle.restart_devices(deviceudids, groups)
+
+    @mcp.tool(
+        name="shutdown_devices",
+        annotations={
+            "title": "Shut down devices",
+            "destructiveHint": True,
+            "idempotentHint": False,
+        },
+    )
+    @_wrap_client_errors
+    async def shutdown_devices(
+        deviceudids: Annotated[
+            list[str] | None,
+            Field(description="Device UDIDs to shut down", max_length=1000),
+        ] = None,
+        groups: Annotated[
+            list[str] | None, Field(description="Device group IDs to shut down", max_length=1000)
+        ] = None,
+    ) -> OperationResult:
+        """Shut down one or more managed devices, by UDID and/or device group."""
+        return await mosyle.shutdown_devices(deviceudids, groups)
 
     @mcp.tool(
         name="wipe_devices",
@@ -263,13 +288,17 @@ def create_server(
     @_wrap_client_errors
     async def wipe_devices(
         deviceudids: Annotated[
-            list[str], Field(description="Device UDIDs to wipe", min_length=1, max_length=1000)
-        ],
+            list[str] | None,
+            Field(description="Device UDIDs to wipe", max_length=1000),
+        ] = None,
+        groups: Annotated[
+            list[str] | None, Field(description="Device group IDs to wipe", max_length=1000)
+        ] = None,
         confirm: Annotated[
             bool, Field(description="Must be true to proceed; wiping erases devices")
         ] = False,
     ) -> OperationResult:
-        """Wipe (factory reset) one or more devices.
+        """Wipe (factory reset) one or more devices, by UDID and/or device group.
 
         DESTRUCTIVE and irreversible. Requires confirm=true.
         """
@@ -278,7 +307,7 @@ def create_server(
                 "Refusing to wipe devices: pass confirm=true to acknowledge this "
                 "erases the listed devices."
             )
-        return await mosyle.wipe_devices(deviceudids)
+        return await mosyle.wipe_devices(deviceudids, groups)
 
     @mcp.tool(
         name="change_to_limbo",
@@ -291,18 +320,23 @@ def create_server(
     @_wrap_client_errors
     async def change_to_limbo(
         deviceudids: Annotated[
-            list[str],
-            Field(description="Device UDIDs to move to limbo", min_length=1, max_length=1000),
-        ],
+            list[str] | None,
+            Field(description="Device UDIDs to move to limbo", max_length=1000),
+        ] = None,
+        groups: Annotated[
+            list[str] | None,
+            Field(description="Device group IDs to move to limbo", max_length=1000),
+        ] = None,
         confirm: Annotated[bool, Field(description="Must be true to proceed")] = False,
     ) -> OperationResult:
-        """Move devices to limbo (retires them from active management).
+        """Move devices to limbo (retires them from active management),
+        by UDID and/or device group.
 
         Requires confirm=true.
         """
         if not confirm:
             raise ToolError("Refusing to change devices to limbo: pass confirm=true to proceed.")
-        return await mosyle.change_to_limbo(deviceudids)
+        return await mosyle.change_to_limbo(deviceudids, groups)
 
     @mcp.tool(
         name="assign_device_user",

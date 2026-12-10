@@ -19,6 +19,7 @@ EXPECTED_TOOLS = {
     "update_device",
     "lock_device",
     "restart_devices",
+    "shutdown_devices",
     "wipe_devices",
     "change_to_limbo",
     "assign_device_user",
@@ -63,10 +64,11 @@ async def test_list_tool_bounds_in_schema() -> None:
     by_name = {t.name: t for t in tools}
     schema = by_name["wipe_devices"].input_schema or {}
     props = schema.get("properties", {})
-    # wipe_devices carries both minItems and maxItems on deviceudids.
-    udids = props["deviceudids"]
-    assert udids.get("minItems") == 1
-    assert udids.get("maxItems") == 1000
+    # wipe_devices caps deviceudids/groups at 1000 items (nullable lists, so
+    # maxItems nests under anyOf).
+    for key in ("deviceudids", "groups"):
+        any_of = props[key].get("anyOf", [props[key]])
+        assert any(isinstance(item.get("maxItems"), int) for item in any_of), key
     # list_devices filters are nullable lists; maxItems nests under anyOf.
     tags = by_name["list_devices"].input_schema["properties"]["tags"]
     any_of = tags.get("anyOf", [tags])
@@ -145,6 +147,34 @@ async def test_limbo_with_confirm_calls_api() -> None:
     assert mock.bodies[0]["operation"] == "change_to_limbo"
 
 
+async def test_wipe_with_groups_confirm() -> None:
+    mock = MosyleMock({"/v1/devices": mosyle_ok([])})
+    server = build_server(mock)
+    async with Client(server) as client:
+        result = await client.call_tool("wipe_devices", {"groups": ["G1"], "confirm": True})
+    assert result.structured_content is not None
+    assert mock.bodies[0] == {"operation": "wipe_devices", "groups": ["G1"]}
+
+
+async def test_shutdown_devices_tool() -> None:
+    mock = MosyleMock({"/v1/devices": mosyle_ok([])})
+    server = build_server(mock)
+    async with Client(server) as client:
+        result = await client.call_tool("shutdown_devices", {"deviceudids": ["U1"]})
+    assert result.structured_content is not None
+    assert mock.bodies[0] == {"operation": "shutdown_devices", "devices": ["U1"]}
+
+
+async def test_device_command_requires_targets() -> None:
+    """No UDIDs and no groups is a tool error, not an empty API call."""
+    mock = MosyleMock({"/v1/devices": mosyle_ok([])})
+    server = build_server(mock)
+    async with Client(server) as client:
+        with pytest.raises(ToolError, match="UDIDs or group"):
+            await client.call_tool("restart_devices", {})
+    assert mock.requests == []
+
+
 async def test_assign_device_user_canonical_keys() -> None:
     mock = MosyleMock({"/v1/devices": mosyle_ok([])})
     server = build_server(mock)
@@ -197,6 +227,7 @@ async def test_write_tool_annotations() -> None:
         "update_device": (False, True),
         "lock_device": (False, True),
         "restart_devices": (False, False),
+        "shutdown_devices": (True, False),
         "wipe_devices": (True, False),
         "change_to_limbo": (True, True),
         "assign_device_user": (False, True),

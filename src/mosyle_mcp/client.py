@@ -317,33 +317,62 @@ class MosyleClient:
         body = await self._post("/devices", payload)
         return _operation_result(body)
 
-    async def restart_devices(self, deviceudids: list[str]) -> OperationResult:
-        """Restart devices (``operation: restart_devices`` on ``/devices``)."""
-        if not deviceudids:
-            raise MosyleAPIError("restart_devices requires at least one device UDID")
-        body = await self._post(
-            "/devices", {"operation": "restart_devices", "devices": deviceudids}
-        )
-        return _operation_result(body)
+    async def restart_devices(
+        self, deviceudids: list[str] | None = None, groups: list[str] | None = None
+    ) -> OperationResult:
+        """Restart devices (``operation: restart_devices`` on ``/devices``).
 
-    async def wipe_devices(self, deviceudids: list[str]) -> OperationResult:
+        Targets come from ``deviceudids``, ``groups`` (device group IDs), or
+        both; at least one is required.
+        """
+        return await self._device_command("restart_devices", deviceudids, groups)
+
+    async def shutdown_devices(
+        self, deviceudids: list[str] | None = None, groups: list[str] | None = None
+    ) -> OperationResult:
+        """Shut down devices (``operation: shutdown_devices`` on ``/devices``).
+
+        Targets come from ``deviceudids``, ``groups`` (device group IDs), or
+        both; at least one is required.
+        """
+        return await self._device_command("shutdown_devices", deviceudids, groups)
+
+    async def wipe_devices(
+        self, deviceudids: list[str] | None = None, groups: list[str] | None = None
+    ) -> OperationResult:
         """Wipe devices (``operation: wipe_devices`` on ``/devices``).
 
         Destructive: this erases the device. Requires explicit opt-in by the
-        caller (the MCP layer gates this behind a confirm flag).
+        caller (the MCP layer gates this behind a confirm flag). Targets come
+        from ``deviceudids``, ``groups`` (device group IDs), or both; at least
+        one is required.
         """
-        if not deviceudids:
-            raise MosyleAPIError("wipe_devices requires at least one device UDID")
-        body = await self._post("/devices", {"operation": "wipe_devices", "devices": deviceudids})
-        return _operation_result(body)
+        return await self._device_command("wipe_devices", deviceudids, groups)
 
-    async def change_to_limbo(self, deviceudids: list[str]) -> OperationResult:
-        """Move devices to limbo (``operation: change_to_limbo`` on ``/devices``)."""
-        if not deviceudids:
-            raise MosyleAPIError("change_to_limbo requires at least one device UDID")
-        body = await self._post(
-            "/devices", {"operation": "change_to_limbo", "devices": deviceudids}
-        )
+    async def change_to_limbo(
+        self, deviceudids: list[str] | None = None, groups: list[str] | None = None
+    ) -> OperationResult:
+        """Move devices to limbo (``operation: change_to_limbo`` on ``/devices``).
+
+        Targets come from ``deviceudids``, ``groups`` (device group IDs), or
+        both; at least one is required.
+        """
+        return await self._device_command("change_to_limbo", deviceudids, groups)
+
+    async def _device_command(
+        self,
+        operation: str,
+        deviceudids: list[str] | None,
+        groups: list[str] | None,
+    ) -> OperationResult:
+        if not deviceudids and not groups:
+            raise MosyleAPIError(f"{operation} requires device UDIDs or group IDs")
+        payload: dict[str, Any] = {"operation": operation}
+        if deviceudids:
+            payload["devices"] = deviceudids
+        if groups:
+            payload["groups"] = groups
+        body = await self._post("/devices", payload)
         return _operation_result(body)
 
     async def assign_device_user(self, assignments: list[dict[str, str]]) -> OperationResult:

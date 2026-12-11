@@ -217,6 +217,6 @@ AGENTS.md           # guidance for AI coding agents working in this repo
 
 - The access token is read from the environment only and is never returned by
   any tool (including `mosyle_status`).
-- Wipe and limbo operations are gated behind `confirm=true`.
+- Destructive and disruptive operations need user approval (MCP elicitation, or `confirm=true`); decisions are logged to the `mosyle_mcp.audit` logger as counts only, never ids.
 - Errors from the API surface as MCP tool errors with Mosyle's own message;
   tracebacks are not leaked to clients.

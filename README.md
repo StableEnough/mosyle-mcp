@@ -49,8 +49,11 @@ Python managed with [uv](https://docs.astral.sh/uv/).
 | `logs_stream` | read | Mosyle Logs Stream; needs `MOSYLE_LOGS_ACCESS_TOKEN` |
 | `cisco_ise_update` / `list_cisco_ise` | write / read | Cisco ISE device list |
 
-Wipe and limbo require an explicit `confirm=true` argument before any API
-call is made; destructive tools carry the MCP `destructiveHint` annotation.
+Gated tools (marked `confirm`) ask the user through MCP elicitation when the
+client supports it; the user's answer is final, even if the model passes
+`confirm=true`. Clients without elicitation (and the 2026-07 protocol era, which
+has no server-initiated requests) must pass `confirm=true` instead. Either way
+nothing reaches the API before approval; destructive tools carry the MCP `destructiveHint` annotation.
 Mosyle reports per-command failures (`DEVICES_NOTFOUND`, `MISSING_DATA`, ...)
 inside a successful-looking envelope; the server raises those as tool errors.
 

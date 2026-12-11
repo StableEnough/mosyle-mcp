@@ -25,8 +25,9 @@ httpx2`), Pydantic v2.
   `_extract_rows`.
 - **Destructive operations stay gated.** `wipe_devices`, `change_to_limbo`,
   `delete_custom_device_attribute`, `delete_custom_variable` and enabling
-  Activation Lock require `confirm=true` at the tool layer. Never add a path
-  that calls the matching client methods without that gate.
+  Activation Lock go through `_authorize` in `server.py`: MCP elicitation when
+  the client supports it, `confirm=true` otherwise. Never add a path that
+  calls the matching client methods without that gate.
 - **Never log or return the access token.** `mosyle_status` is the model:
   report `token_configured: true`, never the value. `MOSYLE_BASE_URL` must
   be https; `mask_error_details=True` keeps library exception text out of

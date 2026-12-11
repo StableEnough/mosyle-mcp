@@ -18,9 +18,10 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any, Literal, TypedDict
 
-from fastmcp import FastMCP
+from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.skills.provider import SkillsDirectoryProvider
+from mcp.types import ClientCapabilities, ElicitationCapability
 from pydantic import Field
 
 from .client import DEFAULT_BASE_URL, LOGS_BASE_URL, VERSION, MosyleClient
@@ -97,6 +98,34 @@ def _wrap_client_errors[**P, R](func: Callable[P, Awaitable[R]]) -> Callable[P, 
             raise ToolError(str(exc)) from None
 
     return wrapper
+
+
+def _targets(udids: list[str] | None, groups: list[str] | None) -> str:
+    return f"{len(udids or [])} device(s) and {len(groups or [])} group(s)"
+
+
+async def _authorize(ctx: Context, confirm: bool, prompt: str, refusal: str) -> None:
+    """Gate a destructive call: ask the human via MCP elicitation, else require confirm=true.
+
+    When the client supports elicitation the human's answer is final, so a model
+    cannot self-approve by passing confirm=true. Other clients (and the 2026-07
+    protocol era, which has no server-initiated requests) fall back to the flag.
+    """
+    rc = ctx.request_context
+    can_elicit = (
+        rc is not None
+        and not ctx._is_modern_protocol()
+        and ctx.session.check_client_capability(
+            ClientCapabilities(elicitation=ElicitationCapability())
+        )
+    )
+    if not can_elicit:
+        if not confirm:
+            raise ToolError(refusal)
+        return
+    result = await ctx.elicit(prompt, response_type=bool)
+    if result.action != "accept" or not result.data:
+        raise ToolError("Cancelled: the user did not approve this action.")
 
 
 def create_server(
@@ -351,6 +380,7 @@ def create_server(
     )
     @_wrap_client_errors
     async def wipe_devices(
+        ctx: Context,
         deviceudids: Annotated[
             list[str] | None,
             Field(description="Device UDIDs to wipe", max_length=1000),
@@ -366,11 +396,13 @@ def create_server(
 
         DESTRUCTIVE and irreversible. Requires confirm=true.
         """
-        if not confirm:
-            raise ToolError(
-                "Refusing to wipe devices: pass confirm=true to acknowledge this "
-                "erases the listed devices."
-            )
+        await _authorize(
+            ctx,
+            confirm,
+            f"Wipe (factory reset) {_targets(deviceudids, groups)}? This cannot be undone.",
+            "Refusing to wipe devices: pass confirm=true to acknowledge this "
+            "erases the listed devices.",
+        )
         return await mosyle.wipe_devices(deviceudids, groups)
 
     @mcp.tool(
@@ -383,6 +415,7 @@ def create_server(
     )
     @_wrap_client_errors
     async def change_to_limbo(
+        ctx: Context,
         deviceudids: Annotated[
             list[str] | None,
             Field(description="Device UDIDs to move to limbo", max_length=1000),
@@ -398,8 +431,12 @@ def create_server(
 
         Requires confirm=true.
         """
-        if not confirm:
-            raise ToolError("Refusing to change devices to limbo: pass confirm=true to proceed.")
+        await _authorize(
+            ctx,
+            confirm,
+            f"Move {_targets(deviceudids, groups)} to limbo (unassign from their users)?",
+            "Refusing to change devices to limbo: pass confirm=true to proceed.",
+        )
         return await mosyle.change_to_limbo(deviceudids, groups)
 
     @mcp.tool(
@@ -660,6 +697,7 @@ def create_server(
     )
     @_wrap_client_errors
     async def set_activation_lock(
+        ctx: Context,
         deviceudids: Annotated[
             list[str], Field(description="Device UDIDs", min_length=1, max_length=1000)
         ],
@@ -672,10 +710,14 @@ def create_server(
         ] = False,
     ) -> OperationResult:
         """Enable or disable MDM-initiated Activation Lock. Enabling requires confirm=true."""
-        if enable and not confirm:
-            raise ToolError(
+        if enable:
+            await _authorize(
+                ctx,
+                confirm,
+                f"Enable Activation Lock on {len(deviceudids)} device(s)? "
+                "It can lock the owner out.",
                 "Refusing to enable Activation Lock: pass confirm=true to acknowledge it "
-                "can lock the devices to the MDM account."
+                "can lock the devices to the MDM account.",
             )
         return await mosyle.set_activation_lock(
             deviceudids, enable=enable, lost_message=lost_message
@@ -787,13 +829,18 @@ def create_server(
     )
     @_wrap_client_errors
     async def delete_custom_device_attribute(
+        ctx: Context,
         os: _OS,
         unique_id: Annotated[str, Field(description="Attribute unique id")],
         confirm: Annotated[bool, Field(description="Must be true to proceed")] = False,
     ) -> OperationResult:
         """Delete a custom attribute from every device. Requires confirm=true."""
-        if not confirm:
-            raise ToolError("Refusing to delete the attribute: pass confirm=true to proceed.")
+        await _authorize(
+            ctx,
+            confirm,
+            f"Delete custom attribute {unique_id!r} ({os}) from every device?",
+            "Refusing to delete the attribute: pass confirm=true to proceed.",
+        )
         return await mosyle.delete_custom_device_attribute(os=os, unique_id=unique_id)
 
     @mcp.tool(
@@ -831,12 +878,17 @@ def create_server(
     )
     @_wrap_client_errors
     async def delete_custom_variable(
+        ctx: Context,
         name: Annotated[str, Field(description="Variable name")],
         confirm: Annotated[bool, Field(description="Must be true to proceed")] = False,
     ) -> OperationResult:
         """Delete a custom variable. Requires confirm=true."""
-        if not confirm:
-            raise ToolError("Refusing to delete the variable: pass confirm=true to proceed.")
+        await _authorize(
+            ctx,
+            confirm,
+            f"Delete custom variable {name!r}?",
+            "Refusing to delete the variable: pass confirm=true to proceed.",
+        )
         return await mosyle.delete_custom_variable(name=name)
 
     # ------------------------------------------------------------------ logs

@@ -20,9 +20,10 @@ description: Safely run state-changing Mosyle device actions (lock, restart, shu
    - `wipe_devices` erases the device and cannot be undone.
    - `set_activation_lock` ties a device to the MDM account; enabling can lock
      the owner out.
-4. **Gated tools need `confirm=true`:** `wipe_devices`, `change_to_limbo`,
+4. **Gated tools need user approval.** The client may show the user a prompt
+   itself (elicitation); if it does not, pass `confirm=true`. Gated tools: `wipe_devices`, `change_to_limbo`,
    `delete_custom_device_attribute`, `delete_custom_variable`, and
-   `set_activation_lock` with `enable=true`. Pass it only after the user has
+   `set_activation_lock` with `enable=true`. Pass `confirm` only after the user has
    approved the exact target list in this conversation. A refusal without
    `confirm` is the gate working, not an error to route around.
 5. **Check the result.** Mosyle reports per-device failures (`DEVICES_NOTFOUND`,

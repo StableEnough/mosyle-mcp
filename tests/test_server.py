@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import httpx2
 import pytest
 from conftest import DEVICE_ROW, MosyleMock, mosyle_ok
 from fastmcp import Client, FastMCP
+from fastmcp.client.elicitation import ElicitResult
 from fastmcp.exceptions import ToolError
 
 from mosyle_mcp.client import MosyleClient
@@ -402,3 +404,30 @@ async def test_skills_served_as_resources() -> None:
         "skill://mosyle-device-ops/SKILL.md",
         "skill://mosyle-inventory/SKILL.md",
     } <= uris
+
+
+@pytest.mark.parametrize("answer", ["accept_true", "accept_false", "decline", "cancel"])
+async def test_elicitation_is_the_gate_when_client_supports_it(answer: str) -> None:
+    prompts: list[str] = []
+
+    async def handler(
+        message: str, response_type: Any, params: Any, context: Any
+    ) -> ElicitResult[Any]:
+        prompts.append(message)
+        if answer == "decline":
+            return ElicitResult(action="decline")
+        if answer == "cancel":
+            return ElicitResult(action="cancel")
+        return ElicitResult(action="accept", content={"value": answer == "accept_true"})
+
+    mock = MosyleMock({"/v1/devices": mosyle_ok([])})
+    async with Client(build_server(mock), elicitation_handler=handler, mode="legacy") as client:
+        # confirm is not needed, and confirm=true cannot bypass the human
+        args = {"deviceudids": ["U1"], "confirm": answer != "accept_true"}
+        if answer == "accept_true":
+            await client.call_tool("wipe_devices", args)
+        else:
+            with pytest.raises(ToolError, match="did not approve"):
+                await client.call_tool("wipe_devices", args)
+    assert len(prompts) == 1 and "1 device" in prompts[0]
+    assert len(mock.requests) == (1 if answer == "accept_true" else 0)

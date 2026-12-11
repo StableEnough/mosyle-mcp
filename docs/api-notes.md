@@ -117,6 +117,11 @@ Handled defensively; do not build features on these:
   `idusergroup` into `id`. All cost nothing if never seen.
 - `asset_tag` on `update_device` is documented as an array; whether the live
   API also accepts a bare string is unverified.
+- Untested candidates, no tools yet: `/devices` operations `clear_commands`,
+  `clear_pending_commands` and `clear_failed_commands`. They appear only in the
+  Mosyle Manager (Schools) client (`mosyle` 0.0.7 on PyPI), not in the Business
+  mirror. Whether Business accepts them is unknown; test against a live tenant
+  before adding tools.
 
 ## Summary modes of the list operations
 

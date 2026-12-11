@@ -6,7 +6,7 @@ readme = "README.md"
 authors = [
     { name = "StableEnough", email = "297277851+StableEnough@users.noreply.github.com" }
 ]
-requires-python = ">=3.12"
+requires-python = ">=3.13"
 dependencies = [
     "fastmcp>=4.2,<5",
     "httpx2>=2.18,<3",
@@ -30,7 +30,7 @@ dev = [
 
 
 [tool.mypy]
-python_version = "3.12"
+python_version = "3.13"
 strict = true
 files = ["src"]
 
@@ -43,7 +43,7 @@ testpaths = ["tests"]
 
 [tool.ruff]
 line-length = 100
-target-version = "py312"
+target-version = "py313"
 
 
 [tool.ruff.lint]

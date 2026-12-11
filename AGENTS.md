@@ -4,7 +4,7 @@ Guidance for AI coding agents (and humans) working in this repository.
 
 ## What this is
 
-An MCP server for the Mosyle Business API (Apple MDM). Python 3.12+, managed
+An MCP server for the Mosyle Business API (Apple MDM). Python 3.13+, managed
 with uv. Stack: FastMCP 4.x, httpx2 (Pydantic's fork of httpx — `import
 httpx2`), Pydantic v2.
 

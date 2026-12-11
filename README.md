@@ -54,9 +54,20 @@ call is made; destructive tools carry the MCP `destructiveHint` annotation.
 Mosyle reports per-command failures (`DEVICES_NOTFOUND`, `MISSING_DATA`, ...)
 inside a successful-looking envelope; the server raises those as tool errors.
 
+## Skills
+
+The server also serves two [Agent Skills](https://agentskills.io/specification)
+over the MCP skills extension (`skill://<name>/SKILL.md`), so skill-aware clients
+pick up the usage guidance automatically:
+
+- `mosyle-inventory`: efficient read-only queries and audit logs.
+- `mosyle-device-ops`: safe use of state-changing tools and the `confirm` gates.
+
+Sources live in `src/mosyle_mcp/skills/`.
+
 ## Setup
 
-Requires [uv](https://docs.astral.sh/uv/) and Python 3.12+.
+Requires [uv](https://docs.astral.sh/uv/) and Python 3.13+.
 
 ```bash
 uv sync

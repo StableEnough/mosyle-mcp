@@ -15,10 +15,12 @@ from __future__ import annotations
 import functools
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Annotated, Any, Literal, TypedDict
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
+from fastmcp.skills.provider import SkillsDirectoryProvider
 from pydantic import Field
 
 from .client import DEFAULT_BASE_URL, LOGS_BASE_URL, VERSION, MosyleClient
@@ -141,6 +143,8 @@ def create_server(
         mask_error_details=True,
         lifespan=close_client,
     )
+    # Agent Skills (agentskills.io) served over the MCP skills extension.
+    mcp.add_provider(SkillsDirectoryProvider(Path(__file__).parent / "skills"))
     # ------------------------------------------------------------- devices
 
     @mcp.tool(

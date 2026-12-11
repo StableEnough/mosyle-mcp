@@ -392,3 +392,13 @@ async def test_logs_stream_requires_logs_token() -> None:
     async with Client(build_server(MosyleMock())) as client:
         with pytest.raises(ToolError, match="MOSYLE_LOGS_ACCESS_TOKEN"):
             await client.call_tool("logs_stream", {"log_types": ["Login"]})
+
+
+async def test_skills_served_as_resources() -> None:
+    server = create_server(Settings(access_token="t"))
+    async with Client(server) as client:
+        uris = {str(r.uri) for r in await client.list_resources()}
+    assert {
+        "skill://mosyle-device-ops/SKILL.md",
+        "skill://mosyle-inventory/SKILL.md",
+    } <= uris

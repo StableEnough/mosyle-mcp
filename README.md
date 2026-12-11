@@ -101,21 +101,59 @@ export MOSYLE_LOGS_ACCESS_TOKEN="..."                        # only for logs_str
 uv run mosyle-mcp          # stdio transport (default)
 ```
 
-Or with any MCP client, e.g. Claude Desktop / omp:
+## Configure your agent
+
+Not on PyPI yet, so each snippet runs straight from GitHub with `uvx` (needs
+[uv](https://docs.astral.sh/uv/)). Replace the placeholder values; the email and
+password are the session login described above. For a local checkout, swap the
+command for `uv run --directory /path/to/mosyle-mcp mosyle-mcp`.
+
+**Claude Code**
+
+```bash
+claude mcp add mosyle --scope user \
+  -e MOSYLE_ACCESS_TOKEN=<token> -e MOSYLE_EMAIL=<email> -e MOSYLE_PASSWORD=<password> \
+  -- uvx --from git+https://github.com/StableEnough/mosyle-mcp mosyle-mcp
+```
+
+Check with `claude mcp list`, or `/mcp` inside a session. Claude Code stores the
+values in plain text in `~/.claude.json`.
+
+**Codex** (`~/.codex/config.toml`)
+
+```toml
+[mcp_servers.mosyle]
+command = "uvx"
+args = ["--from", "git+https://github.com/StableEnough/mosyle-mcp", "mosyle-mcp"]
+# Forward these from your shell instead of writing secrets into the file:
+env_vars = ["MOSYLE_ACCESS_TOKEN", "MOSYLE_EMAIL", "MOSYLE_PASSWORD"]
+```
+
+**omp** (`~/.omp/agent/mcp.json`)
 
 ```json
 {
   "mcpServers": {
     "mosyle": {
-      "command": "uv",
-      "args": ["run", "--directory", "/path/to/mosyle-mcp", "mosyle-mcp"],
+      "command": "uvx",
+      "args": ["--from", "git+https://github.com/StableEnough/mosyle-mcp", "mosyle-mcp"],
       "env": {
-        "MOSYLE_ACCESS_TOKEN": "<your-access-token>"
+        "MOSYLE_ACCESS_TOKEN": "<token>",
+        "MOSYLE_EMAIL": "<email>",
+        "MOSYLE_PASSWORD": "<password>"
       }
     }
   }
 }
 ```
+
+Any other MCP client takes the same `command` / `args` / `env` triple.
+
+### Let an agent set it up
+
+[`docs/agent-setup.md`](docs/agent-setup.md) is a prompt you can paste into an AI
+agent (or point it at the raw file) to install and configure the server for you
+without the secrets passing through the chat.
 
 ## Development
 

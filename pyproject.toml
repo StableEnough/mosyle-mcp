@@ -3,6 +3,8 @@ name = "mosyle-mcp"
 version = "0.1.0"
 description = "MCP server for the Mosyle Business API (Apple device management)"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [
     { name = "StableEnough", email = "297277851+StableEnough@users.noreply.github.com" }
 ]

@@ -2,6 +2,7 @@
 
 [![CI](https://github.com/StableEnough/mosyle-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/StableEnough/mosyle-mcp/actions/workflows/ci.yml)
 ![Python 3.13+](https://img.shields.io/badge/python-3.13%2B-blue)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 ![MCP server](https://img.shields.io/badge/MCP-server-8A2BE2)
 ![Agent Skills](https://img.shields.io/badge/Agent%20Skills-included-brightgreen)
 [![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
@@ -220,3 +221,7 @@ AGENTS.md           # guidance for AI coding agents working in this repo
 - Destructive and disruptive operations need user approval (MCP elicitation, or `confirm=true`); decisions are logged to the `mosyle_mcp.audit` logger as counts only, never ids.
 - Errors from the API surface as MCP tool errors with Mosyle's own message;
   tracebacks are not leaked to clients.
+
+## License
+
+[MIT](LICENSE)

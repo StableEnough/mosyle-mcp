@@ -9,11 +9,9 @@ Python managed with [uv](https://docs.astral.sh/uv/).
 
 > **Heads up:** Mosyle's official API docs live only in the admin console. The
 > shapes encoded here follow the Markdown mirror
-> ([StableEnough/mosyle-business-api-docs](https://github.com/StableEnough/mosyle-business-api-docs)),
-> with third-party clients (PS-Mosyle, terraform-provider-mosyle, snipe-it,
-> runZero) filling gaps. See [`docs/api-notes.md`](docs/api-notes.md) for the
-> evidence trail. Models are deliberately lenient: unknown API fields are
-> preserved, not rejected.
+> ([StableEnough/mosyle-business-api-docs](https://github.com/StableEnough/mosyle-business-api-docs)).
+> See [`docs/api-notes.md`](docs/api-notes.md) for per-operation notes. Models
+> are deliberately lenient: unknown API fields are preserved, not rejected.
 
 ## Tools
 
@@ -131,7 +129,7 @@ src/mosyle_mcp/
   errors.py    # typed error hierarchy + response mapping
   server.py    # FastMCP server: tool definitions and safety gating
   settings.py  # environment configuration
-docs/api-notes.md  # API evidence and confidence notes
+docs/api-notes.md  # API notes, cited to the official docs
 AGENTS.md           # guidance for AI coding agents working in this repo
 ```
 

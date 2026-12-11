@@ -1,15 +1,14 @@
 """Pydantic models for the Mosyle Business API.
 
-Field evidence comes from the Markdown mirror of Mosyle's admin-console API
-docs plus third-party integrations (PS-Mosyle, terraform-provider-mosyle,
-runZero, community scripts) that talk to the live API. Consequences:
+Field shapes come from the Markdown mirror of Mosyle's admin-console API
+docs. Consequences:
 
 - Models are *lenient by design*: unknown fields are kept in ``extra`` rather
-  than dropped or rejected, and field types are ``str | None`` where the
-  evidence is thin. A strict model would turn a schema guess into a runtime
+  than dropped or rejected, and field types are ``str | None`` where the docs
+  only show examples. A strict model would turn a schema guess into a runtime
   crash on real tenant data.
 - Device rows are a flat dict with dozens of keys whose names vary by OS
-  family; :class:`Device` exposes the well-evidenced subset and preserves
+  family; :class:`Device` exposes a documented subset and preserves
   everything else under ``extra``.
 """
 
@@ -63,14 +62,14 @@ def _epoch_to_iso(value: Any) -> str | None:
 class Device(_Lenient):
     """A managed Apple device row from the ``list`` operation.
 
-    Only fields with documented or third-party evidence are declared; every
-    other key the API returned is preserved in ``extra`` (``model_extra``).
+    Only documented fields are declared; every other key the API returned is
+    preserved in ``extra`` (``model_extra``).
     """
 
     deviceudid: str | None = None
     serial_number: str | None = None
     device_name: str | None = None
-    # Official docs spell these HostName/LocalHostName/BuildVersion; terraform lowercases.
+    # Official docs spell these HostName/LocalHostName/BuildVersion; accept lowercase too.
     hostname: str | None = Field(
         default=None, validation_alias=AliasChoices("hostname", "HostName")
     )
@@ -196,7 +195,7 @@ class LoginResult(_Lenient):
     @field_validator("userid", mode="before")
     @classmethod
     def _stringify_userid(cls, value: Any) -> str | None:
-        # PS-Mosyle observed both ``UserID`` (int) spellings.
+        # Official docs show a string; accept an int too.
         return None if value is None else str(value)
 
 

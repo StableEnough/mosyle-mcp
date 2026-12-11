@@ -1,10 +1,8 @@
 """Typed errors for the Mosyle Business API client.
 
-The API returns plain JSON error objects, not RFC 9457 problem+json. Two
-envelope shapes are known from live probes and third-party clients:
-
-- ``{"error": "..."}`` (auth failures, e.g. 401 ``accessToken Required``)
-- ``{"status": <code>, "message": "..."}`` (method/routing failures)
+The API returns plain JSON error objects, not RFC 9457 problem+json. HTTP
+error bodies are undocumented, so mapping goes by status code and surfaces an
+``error`` or ``message`` key when one is present.
 
 Plus an application-level envelope: HTTP 200 with ``{"status": "OK"|"ERROR", ...}``.
 """

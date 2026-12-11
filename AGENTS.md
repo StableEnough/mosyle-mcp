@@ -10,12 +10,12 @@ httpx2`), Pydantic v2.
 
 ## Hard constraints
 
-- **Evidence before code.** Mosyle's official docs live only in the admin UI;
-  the Markdown mirror (github.com/StableEnough/mosyle-business-api-docs) is
-  the primary source, third-party clients fill gaps. Do not invent
-  endpoints, operation names, or field names. Record the source for any new
-  operation or field in `docs/api-notes.md` (mirror article first; else
-  third-party client source or a live probe with real credentials).
+- **Official docs before code.** Mosyle's official docs live only in the admin
+  UI; the Markdown mirror (github.com/StableEnough/mosyle-business-api-docs)
+  is the reference. Do not invent endpoints, operation names, or field names.
+  Cite the mirror article for any new operation or field in
+  `docs/api-notes.md`; anything undocumented goes under its "Not in the
+  official docs" section.
 - **Do not contact businessapi.mosyle.com with fabricated credentials** during
   development. Tests run against `httpx2.MockTransport` only.
 - **Models are lenient on purpose** (`extra="allow"`, optional fields, epoch
@@ -40,7 +40,7 @@ httpx2`), Pydantic v2.
   `accesstoken` header always; `Authorization: Bearer` session token after
   `POST /login` when email/password are configured; HTTP Basic fallback.
 - `src/mosyle_mcp/models.py` — response models. `Device`/`User` expose
-  well-evidenced fields; everything else lands in pydantic extras.
+  documented fields; everything else lands in pydantic extras.
 - `src/mosyle_mcp/errors.py` — `MosyleError` base; `MosyleAuthError` (401),
   `MosyleAPIError` (other HTTP failures, top-level `status != "OK"`, and
   per-entry failure codes such as `DEVICES_NOTFOUND`).
@@ -81,15 +81,13 @@ print `--redact`ed.
 ## API shape quick reference
 
 - Base: `https://businessapi.mosyle.com/v1`; every call is POST with a JSON
-  body; GET returns 405.
+  body.
 - Success envelope: `{"status": "OK", "response": [ {...rows...} ]}` — note
-  the **array** wrapper (Business differs from Manager v2, which uses an
-  object).
-- Errors: 401 `{"error": "accessToken Required"}`; 405
-  `{"status": 405, "message": "INVALID_METHOD"}`; command failures usually
-  arrive as HTTP 200 with top-level `status: "OK"` and a failure code in
-  `response[i].status` (`MISSING_DATA`, `DEVICES_NOTFOUND`, ...), which
-  `client.py` raises.
+  the **array** wrapper.
+- Errors: HTTP error bodies are undocumented; app-level failures arrive as
+  HTTP 200 with `status: "ERROR"`, or top-level `status: "OK"` with a
+  failure code in `response[i].status` (`MISSING_DATA`, `DEVICES_NOTFOUND`,
+  ...), which `client.py` raises.
 - Device list: `POST /devices {"operation": "list", "options": {...}}`;
   users: `POST /users {"operation": "list_users"}`.
 - Device timestamps are unix epoch seconds **as strings**; booleans sometimes

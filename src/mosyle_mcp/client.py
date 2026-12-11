@@ -3,10 +3,9 @@
 The Mosyle Business API (https://businessapi.mosyle.com/v1) is a POST-per-
 operation JSON API. Official docs exist only in the Business admin UI; the
 Markdown mirror (github.com/StableEnough/mosyle-business-api-docs) is the
-primary source for the shapes encoded here. Third-party clients
-(terraform-provider-mosyle, PS-Mosyle, community scripts) fill gaps.
+source for the shapes encoded here.
 
-Auth: the API token (a JWT since 2024-02) goes in the ``accesstoken`` HTTP
+Auth: the API token (a JWT) goes in the ``accesstoken`` HTTP
 header. ``POST /login`` with the token plus admin email/password returns a
 24-hour session bearer token in the ``Authorization`` response header; the
 official docs require that bearer on every other endpoint. HTTP Basic
@@ -402,8 +401,7 @@ class MosyleClient:
     async def assign_device_user(self, assignments: list[dict[str, str]]) -> OperationResult:
         """Assign users to devices (``operation: assign_device_user``).
 
-        Each assignment is ``{"iduser": <user id>, "serialnumber": <serial>}``
-        per terraform-provider-mosyle.
+        Each assignment is ``{"iduser": <user id>, "serialnumber": <serial>}``.
         """
         if not assignments:
             raise MosyleAPIError("assign_device_user requires at least one assignment")

@@ -12,7 +12,8 @@ description: Query Mosyle for devices, users, groups, custom attributes and admi
   `osversion`, `date_last_beat`). Full rows carry about 75 fields each, so
   trim columns before pulling a large fleet; it fails past `max_results`.
 - **Directory:** `list_users` filters server-side (`types`, `emails`,
-  `name_like`, `idusergroups`, `assigned_devices`); `list_user_groups` and
+  `name_like`, `idusergroups`, `assigned_devices`); `count_users`, `count_users_by_type` and `list_user_ids` answer
+  "how many" without fetching rows; `list_user_groups` and
   `list_device_groups` give ids. `get_device_group_info` returns a group's
   member UDIDs.
 - **Custom data:** `list_custom_device_attributes` (per OS) and

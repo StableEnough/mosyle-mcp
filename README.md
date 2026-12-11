@@ -1,5 +1,13 @@
 # mosyle-mcp
 
+[![CI](https://github.com/StableEnough/mosyle-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/StableEnough/mosyle-mcp/actions/workflows/ci.yml)
+![Python 3.13+](https://img.shields.io/badge/python-3.13%2B-blue)
+![MCP server](https://img.shields.io/badge/MCP-server-8A2BE2)
+![Agent Skills](https://img.shields.io/badge/Agent%20Skills-included-brightgreen)
+[![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
+[![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
+![mypy: strict](https://img.shields.io/badge/mypy-strict-2a6db2)
+
 An MCP (Model Context Protocol) server for the [Mosyle Business API](https://business.mosyle.com/) —
 Apple device management (macOS, iOS, iPadOS, tvOS, visionOS) over Model Context Protocol.
 
@@ -23,11 +31,13 @@ Python managed with [uv](https://docs.astral.sh/uv/).
 | `list_users` | read | All Mosyle users (walks all pages) |
 | `list_device_groups` | read | All device groups of an OS family; ids feed `groups` targeting |
 | `list_user_groups` | read | All user groups (walks all pages) |
+| `count_users` / `count_users_by_type` / `count_user_groups` | read | Counts without fetching rows |
+| `list_user_ids` / `list_user_group_ids` | read | Ids only (walks all pages) |
 | `mosyle_status` | read | Report configuration state (never returns the token) |
 | `update_device` | write | Update asset tag / notes |
-| `lock_device` | write | Lock the screen (macOS 6-digit PIN optional); not Lost Mode |
-| `restart_devices` | write | Restart devices by UDID and/or device group |
-| `shutdown_devices` | write (destructive hint) | Shut down devices by UDID and/or device group |
+| `lock_device` | write (confirm) | Lock the screen (macOS 6-digit PIN optional); not Lost Mode |
+| `restart_devices` | write (confirm) | Restart devices by UDID and/or device group |
+| `shutdown_devices` | write (confirm) | Shut down devices by UDID and/or device group |
 | `assign_device_user` | write | Pair users with devices |
 | `create_user` | write | Create an end user (the API only creates ENDUSER) |
 | `change_to_limbo` | write (confirm) | Unassign devices from their users; requires `confirm=true` |
@@ -38,7 +48,7 @@ Python managed with [uv](https://docs.astral.sh/uv/).
 | `remove_users_from_group` | write (destructive hint) | Remove admins/end users from a user group |
 | `get_device_group_info` | read | Member UDIDs of one device group |
 | `update_device_group_devices` | write | Add/remove devices in a device group |
-| `lost_mode` | write (destructive hint) | iOS Lost Mode: enable, disable, play sound, request location |
+| `lost_mode` | write (confirm to enable) | iOS Lost Mode: enable, disable, play sound, request location |
 | `set_activation_lock` | write (confirm to enable) | Enable/disable MDM Activation Lock; enabling requires `confirm=true` |
 | `list_custom_device_attributes` | read | Custom device attributes of an OS family |
 | `create_` / `assign_` / `update_` / `remove_custom_device_attribute` | write | Manage custom attributes and their device assignments |

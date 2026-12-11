@@ -444,6 +444,64 @@ class MosyleClient:
             options["assigned_devices"] = True
         return await self._walk_pages("/users", "list_users", "users", User, options)
 
+    async def _summary(self, path: str, operation: str, options: dict[str, Any]) -> dict[str, Any]:
+        """One call to a list operation in a summary mode (count / ids / group_by_types)."""
+        body = await self._post(path, {"operation": operation, "options": options})
+        entries = _response_entries(body)
+        _raise_for_entries(body, entries, listing=True)
+        return entries[0] if entries else {}
+
+    async def count_users(
+        self,
+        *,
+        types: list[str] | None = None,
+        idusergroups: list[int] | None = None,
+        name_like: str | None = None,
+    ) -> int:
+        """Number of users matching the filters (``list_users`` with ``return_count``)."""
+        options: dict[str, Any] = {"return_count": True}
+        for key, value in (
+            ("types", types),
+            ("idusergroups", idusergroups),
+            ("name_like", name_like),
+        ):
+            if value:
+                options[key] = value
+        return int((await self._summary("/users", "list_users", options)).get("users") or 0)
+
+    async def count_users_by_type(self) -> dict[str, int]:
+        """Users per type (``list_users`` with ``group_by_types``)."""
+        entry = await self._summary("/users", "list_users", {"group_by_types": True})
+        counts = entry.get("types")
+        if not isinstance(counts, dict):
+            return {}
+        return {str(k): int(v) for k, v in counts.items() if str(v).lstrip("-").isdigit()}
+
+    async def list_user_ids(self) -> list[int]:
+        """Internal ids of every user (``list_users`` with ``return_only_ids``), every page."""
+        return await self._walk_ids("/users", "list_users", "users")
+
+    async def count_user_groups(self) -> int:
+        """Number of user groups (``list_usergroup`` with ``return_count``)."""
+        entry = await self._summary("/usergroups", "list_usergroup", {"return_count": True})
+        return int(entry.get("usergroups") or 0)
+
+    async def list_user_group_ids(self) -> list[int]:
+        """Ids of every user group (``list_usergroup`` with ``return_only_ids``), every page."""
+        return await self._walk_ids("/usergroups", "list_usergroup", "usergroups")
+
+    async def _walk_ids(self, path: str, operation: str, key: str) -> list[int]:
+        ids: list[int] = []
+        previous: list[Any] | None = None
+        for page in range(1, _MAX_WALK_PAGES + 1):
+            entry = await self._summary(path, operation, {"return_only_ids": True, "page": page})
+            raw = entry.get(key)
+            if not isinstance(raw, list) or not raw or raw == previous:
+                break
+            ids.extend(int(i) for i in raw if str(i).isdigit())
+            previous = raw
+        return ids
+
     async def update_user(
         self,
         iduser: str,

@@ -15,6 +15,7 @@ from __future__ import annotations
 import functools
 import hashlib
 import json
+import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -59,10 +60,10 @@ Typical flow:
 - list_devices / list_all_devices to inventory devices (os is required by Mosyle)
 - list_users / list_device_groups / list_user_groups for directory data; device group
   ids feed the groups argument of the device commands
-- lock_device, restart_devices, update_device for day-to-day actions (lock_device
-  is a screen lock, not Lost Mode)
-- wipe_devices, change_to_limbo, delete_custom_*, and enabling Activation Lock require
-  confirm=true; shutdown_devices is not gated
+- update_device for day-to-day edits (lock_device is a screen lock, not Lost Mode)
+- lock_device, restart_devices, shutdown_devices, wipe_devices, change_to_limbo,
+  delete_custom_*, enabling Lost Mode and enabling Activation Lock need user approval:
+  the client is asked (elicitation) or, if it cannot prompt, confirm=true is required
 - lost_mode, user/user-group/device-group edits, custom attributes and variables, action
   logs, logs_stream (needs MOSYLE_LOGS_ACCESS_TOKEN) and Cisco ISE round out the API
 
@@ -108,6 +109,21 @@ def _wrap_client_errors[**P, R](func: Callable[P, Awaitable[R]]) -> Callable[P, 
     return wrapper
 
 
+_audit_log = logging.getLogger("mosyle_mcp.audit")
+
+
+def _audit(tool: str, mode: str, approved: bool, args: dict[str, Any]) -> None:
+    """Log an approval decision: tool, how it was decided, and target counts only (no ids)."""
+    sizes = {k: len(v) for k, v in args.items() if isinstance(v, list)}
+    _audit_log.warning(
+        "approval tool=%s mode=%s outcome=%s targets=%s",
+        tool,
+        mode,
+        "approved" if approved else "denied",
+        sizes,
+    )
+
+
 _APPROVAL_KEY = "approve"
 _DENIED = "Cancelled: the user did not approve this action."
 
@@ -117,7 +133,7 @@ def _targets(udids: list[str] | None, groups: list[str] | None) -> str:
 
 
 async def _authorize(
-    ctx: Context, confirm: bool, prompt: str, refusal: str, args: dict[str, Any]
+    ctx: Context, tool: str, confirm: bool, prompt: str, refusal: str, args: dict[str, Any]
 ) -> InputRequiredResult | None:
     """Gate a destructive call. None means approved; otherwise return the result to the client.
 
@@ -131,12 +147,15 @@ async def _authorize(
         ClientCapabilities(elicitation=ElicitationCapability())
     )
     if not elicits:
+        _audit(tool, "confirm_flag", confirm, args)
         if not confirm:
             raise ToolError(refusal)
         return None
     if not ctx._is_modern_protocol():
         result = await ctx.elicit(prompt, response_type=bool)
-        if result.action != "accept" or not result.data:
+        approved = result.action == "accept" and bool(result.data)
+        _audit(tool, "elicitation", approved, args)
+        if not approved:
             raise ToolError(_DENIED)
         return None
     binding = hashlib.sha256(json.dumps([prompt, args], sort_keys=True).encode()).hexdigest()
@@ -158,11 +177,13 @@ async def _authorize(
             request_state=binding,
         )
     content = getattr(answer, "content", None) or {}
-    if (
-        getattr(answer, "action", None) != "accept"
-        or content.get("approve") is not True
-        or ctx.request_state != binding
-    ):
+    approved = (
+        getattr(answer, "action", None) == "accept"
+        and content.get("approve") is True
+        and ctx.request_state == binding
+    )
+    _audit(tool, "elicitation", approved, args)
+    if not approved:
         raise ToolError(_DENIED)
     return None
 
@@ -353,6 +374,7 @@ def create_server(
     )
     @_wrap_client_errors
     async def lock_device(
+        ctx: Context,
         deviceudids: Annotated[
             list[str], Field(description="Device UDIDs to lock", min_length=1, max_length=1000)
         ],
@@ -367,8 +389,20 @@ def create_server(
         message: Annotated[
             str | None, Field(description="Message shown on the locked device")
         ] = None,
-    ) -> OperationResult:
-        """Lock the screen of one or more devices (not Lost Mode)."""
+        confirm: Annotated[
+            bool, Field(description="Must be true to proceed when the client cannot prompt")
+        ] = False,
+    ) -> OperationResult | InputRequiredResult:
+        """Lock the screen of one or more devices (not Lost Mode). Requires user approval."""
+        if pending := await _authorize(
+            ctx,
+            "lock_device",
+            confirm,
+            f"Lock {len(deviceudids)} device(s)?",
+            "Refusing to lock devices: pass confirm=true to proceed.",
+            {"deviceudids": deviceudids},
+        ):
+            return pending
         return await mosyle.lock_device(deviceudids, pin_code, message)
 
     @mcp.tool(
@@ -377,6 +411,7 @@ def create_server(
     )
     @_wrap_client_errors
     async def restart_devices(
+        ctx: Context,
         deviceudids: Annotated[
             list[str] | None,
             Field(description="Device UDIDs to restart", max_length=1000),
@@ -384,8 +419,20 @@ def create_server(
         groups: Annotated[
             list[str] | None, Field(description="Device group IDs to restart", max_length=1000)
         ] = None,
-    ) -> OperationResult:
-        """Restart one or more managed devices, by UDID and/or device group."""
+        confirm: Annotated[
+            bool, Field(description="Must be true to proceed when the client cannot prompt")
+        ] = False,
+    ) -> OperationResult | InputRequiredResult:
+        """Restart one or more managed devices, by UDID and/or device group. Requires approval."""
+        if pending := await _authorize(
+            ctx,
+            "restart_devices",
+            confirm,
+            f"Restart {_targets(deviceudids, groups)}?",
+            "Refusing to restart devices: pass confirm=true to proceed.",
+            {"deviceudids": deviceudids, "groups": groups},
+        ):
+            return pending
         return await mosyle.restart_devices(deviceudids, groups)
 
     @mcp.tool(
@@ -398,6 +445,7 @@ def create_server(
     )
     @_wrap_client_errors
     async def shutdown_devices(
+        ctx: Context,
         deviceudids: Annotated[
             list[str] | None,
             Field(description="Device UDIDs to shut down", max_length=1000),
@@ -405,8 +453,20 @@ def create_server(
         groups: Annotated[
             list[str] | None, Field(description="Device group IDs to shut down", max_length=1000)
         ] = None,
-    ) -> OperationResult:
-        """Shut down one or more managed devices, by UDID and/or device group."""
+        confirm: Annotated[
+            bool, Field(description="Must be true to proceed when the client cannot prompt")
+        ] = False,
+    ) -> OperationResult | InputRequiredResult:
+        """Shut down one or more managed devices, by UDID and/or device group. Requires approval."""
+        if pending := await _authorize(
+            ctx,
+            "shutdown_devices",
+            confirm,
+            f"Shut down {_targets(deviceudids, groups)}?",
+            "Refusing to shut down devices: pass confirm=true to proceed.",
+            {"deviceudids": deviceudids, "groups": groups},
+        ):
+            return pending
         return await mosyle.shutdown_devices(deviceudids, groups)
 
     @mcp.tool(
@@ -437,6 +497,7 @@ def create_server(
         """
         if pending := await _authorize(
             ctx,
+            "wipe_devices",
             confirm,
             f"Wipe (factory reset) {_targets(deviceudids, groups)}? This cannot be undone.",
             "Refusing to wipe devices: pass confirm=true to acknowledge this "
@@ -474,6 +535,7 @@ def create_server(
         """
         if pending := await _authorize(
             ctx,
+            "change_to_limbo",
             confirm,
             f"Move {_targets(deviceudids, groups)} to limbo (unassign from their users)?",
             "Refusing to change devices to limbo: pass confirm=true to proceed.",
@@ -541,6 +603,61 @@ def create_server(
             emails=emails,
             assigned_devices=assigned_devices,
         )
+
+    @mcp.tool(
+        name="count_users",
+        annotations={"title": "Count users", "readOnlyHint": True, "openWorldHint": True},
+    )
+    @_wrap_client_errors
+    async def count_users(
+        types: Annotated[list[str] | None, Field(description="Filter by user types")] = None,
+        idusergroups: Annotated[
+            list[int] | None, Field(description="Filter by user group ids")
+        ] = None,
+        name_like: Annotated[str | None, Field(description="Filter by name substring")] = None,
+    ) -> dict[str, int]:
+        """Count users matching the filters without fetching them."""
+        return {
+            "count": await mosyle.count_users(
+                types=types, idusergroups=idusergroups, name_like=name_like
+            )
+        }
+
+    @mcp.tool(
+        name="count_users_by_type",
+        annotations={"title": "Count users by type", "readOnlyHint": True, "openWorldHint": True},
+    )
+    @_wrap_client_errors
+    async def count_users_by_type() -> dict[str, int]:
+        """Number of users per type (ADMIN, GROUP_ADMIN, ENDUSER)."""
+        return await mosyle.count_users_by_type()
+
+    @mcp.tool(
+        name="list_user_ids",
+        annotations={"title": "List user ids", "readOnlyHint": True, "openWorldHint": True},
+    )
+    @_wrap_client_errors
+    async def list_user_ids() -> dict[str, list[int]]:
+        """Internal ids of every user; cheaper than list_users when only ids are needed."""
+        return {"ids": await mosyle.list_user_ids()}
+
+    @mcp.tool(
+        name="count_user_groups",
+        annotations={"title": "Count user groups", "readOnlyHint": True, "openWorldHint": True},
+    )
+    @_wrap_client_errors
+    async def count_user_groups() -> dict[str, int]:
+        """Number of user groups."""
+        return {"count": await mosyle.count_user_groups()}
+
+    @mcp.tool(
+        name="list_user_group_ids",
+        annotations={"title": "List user group ids", "readOnlyHint": True, "openWorldHint": True},
+    )
+    @_wrap_client_errors
+    async def list_user_group_ids() -> dict[str, list[int]]:
+        """Ids of every user group; cheaper than list_user_groups when only ids are needed."""
+        return {"ids": await mosyle.list_user_group_ids()}
 
     @mcp.tool(
         name="create_user",
@@ -706,6 +823,7 @@ def create_server(
     )
     @_wrap_client_errors
     async def lost_mode(
+        ctx: Context,
         action: Annotated[
             Literal["enable", "disable", "play_sound", "request_location"],
             Field(description="Lost Mode action"),
@@ -720,8 +838,25 @@ def create_server(
         phone_number: Annotated[
             str | None, Field(description="Contact phone number shown on the lock screen")
         ] = None,
-    ) -> OperationResult:
-        """Enable/disable iOS Lost Mode, play the lost-device sound, or request location."""
+        confirm: Annotated[
+            bool, Field(description="Must be true to enable when the client cannot prompt")
+        ] = False,
+    ) -> OperationResult | InputRequiredResult:
+        """Enable/disable iOS Lost Mode, play the lost-device sound, or request location.
+
+        Enabling locks the device and needs user approval.
+        """
+        if action == "enable" and (
+            pending := await _authorize(
+                ctx,
+                "lost_mode",
+                confirm,
+                f"Enable Lost Mode on {_targets(deviceudids, groups)}? Message: {message!r}",
+                "Refusing to enable Lost Mode: pass confirm=true to proceed.",
+                {"deviceudids": deviceudids, "groups": groups, "message": message},
+            )
+        ):
+            return pending
         return await mosyle.lost_mode(
             action,
             message=message,
@@ -756,6 +891,7 @@ def create_server(
         if enable and (
             pending := await _authorize(
                 ctx,
+                "set_activation_lock",
                 confirm,
                 f"Enable Activation Lock on {len(deviceudids)} device(s)? "
                 "It can lock the owner out.",
@@ -883,6 +1019,7 @@ def create_server(
         """Delete a custom attribute from every device. Requires confirm=true."""
         if pending := await _authorize(
             ctx,
+            "delete_custom_device_attribute",
             confirm,
             f"Delete custom attribute {unique_id!r} ({os}) from every device?",
             "Refusing to delete the attribute: pass confirm=true to proceed.",
@@ -933,6 +1070,7 @@ def create_server(
         """Delete a custom variable. Requires confirm=true."""
         if pending := await _authorize(
             ctx,
+            "delete_custom_variable",
             confirm,
             f"Delete custom variable {name!r}?",
             "Refusing to delete the variable: pass confirm=true to proceed.",

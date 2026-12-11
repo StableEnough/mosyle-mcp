@@ -118,10 +118,13 @@ Handled defensively; do not build features on these:
 - `asset_tag` on `update_device` is documented as an array; whether the live
   API also accepts a bare string is unverified.
 
-## Documented but not implemented
+## Summary modes of the list operations
 
-- `/users` `list_users` options `return_only_ids`, `return_count`,
-  `group_by_types`: each changes the response shape, so they are skipped.
+`return_count`, `return_only_ids` and `group_by_types` change the response
+shape, so they are separate tools (`count_users`, `list_user_ids`,
+`count_users_by_type`, `count_user_groups`, `list_user_group_ids`) rather than
+flags on `list_users` / `list_user_groups`. Shapes follow mirror articles 19
+(users list) and 22 (user groups list).
 
 ## Added from the official mirror (not yet seen against a live tenant)
 

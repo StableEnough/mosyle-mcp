@@ -28,6 +28,11 @@ EXPECTED_TOOLS = {
     "change_to_limbo",
     "assign_device_user",
     "list_users",
+    "list_user_group_ids",
+    "count_user_groups",
+    "list_user_ids",
+    "count_users_by_type",
+    "count_users",
     "create_user",
     "list_device_groups",
     "list_user_groups",
@@ -189,7 +194,9 @@ async def test_shutdown_devices_tool() -> None:
     mock = MosyleMock({"/v1/devices": mosyle_ok([])})
     server = build_server(mock)
     async with Client(server) as client:
-        result = await client.call_tool("shutdown_devices", {"deviceudids": ["U1"]})
+        result = await client.call_tool(
+            "shutdown_devices", {"deviceudids": ["U1"], "confirm": True}
+        )
     assert result.structured_content is not None
     assert mock.bodies[0] == {"operation": "shutdown_devices", "devices": ["U1"]}
 
@@ -200,7 +207,7 @@ async def test_device_command_requires_targets() -> None:
     server = build_server(mock)
     async with Client(server) as client:
         with pytest.raises(ToolError, match="UDIDs or group"):
-            await client.call_tool("restart_devices", {})
+            await client.call_tool("restart_devices", {"confirm": True})
     assert mock.requests == []
 
 
@@ -456,3 +463,41 @@ async def test_modern_protocol_elicits_via_input_required(answer: str) -> None:
                 await client.call_tool("wipe_devices", args)
     assert len(prompts) == 1
     assert len(mock.requests) == (1 if answer == "yes" else 0)
+
+
+@pytest.mark.parametrize(
+    ("tool", "args", "path"),
+    [
+        ("lock_device", {"deviceudids": ["U1"]}, "/v1/devices"),
+        ("restart_devices", {"deviceudids": ["U1"]}, "/v1/devices"),
+        ("shutdown_devices", {"deviceudids": ["U1"]}, "/v1/devices"),
+        (
+            "lost_mode",
+            {"action": "enable", "message": "m", "deviceudids": ["U1"]},
+            "/v1/lostmode",
+        ),
+    ],
+)
+async def test_disruptive_tools_require_approval(
+    tool: str, args: dict[str, object], path: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    mock = MosyleMock({path: mosyle_ok([])})
+    async with Client(build_server(mock)) as client:
+        with pytest.raises(ToolError, match="confirm=true"):
+            await client.call_tool(tool, args)
+        assert mock.requests == []
+        await client.call_tool(tool, {**args, "confirm": True})
+    assert len(mock.requests) == 1
+    # audit trail: decisions are logged with counts, never target ids
+    audit = [r.getMessage() for r in caplog.records if r.name == "mosyle_mcp.audit"]
+    assert [("denied" in m, "approved" in m) for m in audit] == [(True, False), (False, True)]
+    assert all("U1" not in m for m in audit)
+
+
+async def test_lost_mode_non_enable_actions_need_no_approval() -> None:
+    mock = MosyleMock({"/v1/lostmode": mosyle_ok([])})
+    async with Client(build_server(mock)) as client:
+        await client.call_tool(
+            "lost_mode", {"action": "request_location", "message": "m", "deviceudids": ["U1"]}
+        )
+    assert len(mock.requests) == 1

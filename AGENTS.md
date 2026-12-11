@@ -23,9 +23,10 @@ httpx2`), Pydantic v2.
   fields we have not seen, and a validation error on one row must not abort
   an inventory. Skip-and-continue is the established behavior in
   `_extract_rows`.
-- **Destructive operations stay gated.** `wipe_devices`, `change_to_limbo`,
-  `delete_custom_device_attribute`, `delete_custom_variable` and enabling
-  Activation Lock go through `_authorize` in `server.py`: MCP elicitation when
+- **Destructive operations stay gated.** `lock_device`, `restart_devices`,
+  `shutdown_devices`, `wipe_devices`, `change_to_limbo`,
+  `delete_custom_device_attribute`, `delete_custom_variable`, enabling Lost
+  Mode and enabling Activation Lock go through `_authorize` in `server.py`: MCP elicitation when
   the client supports it, `confirm=true` otherwise. Never add a path that
   calls the matching client methods without that gate.
 - **Never log or return the access token.** `mosyle_status` is the model:

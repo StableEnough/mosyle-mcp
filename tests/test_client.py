@@ -726,3 +726,33 @@ async def test_variables_logs_and_cisco_payloads() -> None:
         "model": "Mac",
     }
     assert mock.bodies[5] == {"paging": "0"}
+
+
+async def test_user_summary_operations_send_flags_and_parse() -> None:
+    replies = iter(
+        [
+            mosyle_ok([{"users": 7}]),
+            mosyle_ok([{"types": {"ADMIN": "1", "ENDUSER": "6"}}]),
+            mosyle_ok([{"users": [1, 2]}]),
+            mosyle_ok([{"users": []}]),
+        ]
+    )
+    mock = MosyleMock(
+        {
+            "/v1/users": lambda _req: httpx2.Response(200, json=next(replies)),
+            "/v1/usergroups": mosyle_ok([{"usergroups": 3}]),
+        }
+    )
+    async with make_client(mock) as client:
+        assert await client.count_users(types=["ENDUSER"], name_like="a") == 7
+        assert await client.count_users_by_type() == {"ADMIN": 1, "ENDUSER": 6}
+        assert await client.list_user_ids() == [1, 2]
+        assert await client.count_user_groups() == 3
+    assert mock.bodies[0]["options"] == {
+        "return_count": True,
+        "types": ["ENDUSER"],
+        "name_like": "a",
+    }
+    assert mock.bodies[1]["options"] == {"group_by_types": True}
+    assert mock.bodies[2]["options"] == {"return_only_ids": True, "page": 1}
+    assert mock.bodies[-1]["operation"] == "list_usergroup"

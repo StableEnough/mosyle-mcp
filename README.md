@@ -1,6 +1,6 @@
 # mosyle-mcp
 
-[![CI](https://github.com/StableEnough/mosyle-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/StableEnough/mosyle-mcp/actions/workflows/ci.yml)
+[![CI](https://img.shields.io/github/actions/workflow/status/StableEnough/mosyle-mcp/ci.yml?label=CI)](https://github.com/StableEnough/mosyle-mcp/actions/workflows/ci.yml)
 ![Python 3.13+](https://img.shields.io/badge/python-3.13%2B-blue)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 ![MCP server](https://img.shields.io/badge/MCP-server-8A2BE2)
@@ -133,6 +133,22 @@ Not on PyPI yet, so each snippet runs straight from GitHub with `uvx` (needs
 [uv](https://docs.astral.sh/uv/)). Replace the placeholder values; the email and
 password are the session login described above. For a local checkout, swap the
 command for `uv run --directory /path/to/mosyle-mcp mosyle-mcp`.
+
+**Copy/paste setup** — paste this into any coding agent (Claude Code, Codex, omp) and it installs and configures the server for you, without secrets passing through the chat:
+
+```text
+Install and configure the mosyle-mcp MCP server (https://github.com/StableEnough/mosyle-mcp) for the MCP client you are running in. Never ask me to paste a Mosyle token or password into this chat, and never print, echo or log one. Do not call the Mosyle API with made-up credentials. Do not call any write tool while verifying — read-only checks only.
+
+Steps:
+1. Check `uv` is installed. If not, tell me and stop.
+2. Tell me to set MOSYLE_ACCESS_TOKEN, and MOSYLE_EMAIL plus MOSYLE_PASSWORD, in the shell that starts this client. The token comes from Mosyle Business: Organization > Integrations > Mosyle API Integration.
+3. Register the server with `uvx --from git+https://github.com/StableEnough/mosyle-mcp mosyle-mcp` using this client's own mechanism, forwarding the variables by name where it supports it so no secret is written to a file.
+4. Restart or reload the client.
+5. Verify with the read-only `mosyle_status` tool: it must report `token_configured: true`.
+6. Tell me what you changed and anything that failed.
+```
+
+Or see [`docs/agent-setup.md`](docs/agent-setup.md) for the full prompt.
 
 **Claude Code**
 

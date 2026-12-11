@@ -233,3 +233,43 @@ class ServerStatus(_Lenient):
     session_auth: bool
     token_configured: bool
     timeout: float
+
+
+class DeviceGroupInfo(_Lenient):
+    """Membership of one device group (``get_info``)."""
+
+    name: str | None = None
+    udids: list[str] = Field(default_factory=list)
+
+
+class CustomAttribute(_Lenient):
+    """A custom device attribute row (``list_custom_device_attributes``)."""
+
+    name: str | None = Field(default=None, validation_alias=AliasChoices("name", "Name"))
+    unique_id: str | None = Field(
+        default=None, validation_alias=AliasChoices("unique_id", "UniqueID")
+    )
+    value: str | None = Field(default=None, validation_alias=AliasChoices("value", "Value"))
+    last_update: str | None = Field(
+        default=None, validation_alias=AliasChoices("last_update", "LastUpdate")
+    )
+    source: str | None = Field(default=None, validation_alias=AliasChoices("source", "Source"))
+    os: str | None = Field(default=None, validation_alias=AliasChoices("os", "OS"))
+    is_deleted: bool | None = Field(
+        default=None, validation_alias=AliasChoices("is_deleted", "IsDeleted")
+    )
+
+    @field_validator("last_update", mode="before")
+    @classmethod
+    def _convert_epoch(cls, value: Any) -> str | None:
+        return _epoch_to_iso(value)
+
+
+class ActionLog(_Lenient):
+    """One administrative action log row (``/adminlogs``)."""
+
+    action: str | None = None
+    details: dict[str, Any] | None = None
+    username: str | None = None
+    action_date: str | None = None
+    ip: str | None = None

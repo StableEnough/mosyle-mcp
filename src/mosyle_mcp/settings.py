@@ -12,6 +12,9 @@ Optional:
     MOSYLE_PASSWORD      Admin account password.
     MOSYLE_BASE_URL      API base URL (default https://businessapi.mosyle.com/v1).
     MOSYLE_TIMEOUT       Per-request timeout in seconds (default 30).
+    MOSYLE_LOGS_ACCESS_TOKEN
+                         Separate token for the Logs API (businessapilogs.mosyle.com);
+                         enables the logs_stream tool.
 """
 
 from __future__ import annotations
@@ -37,6 +40,7 @@ class Settings:
     password: str | None = None
     base_url: str = DEFAULT_BASE_URL
     timeout: float = 30.0
+    logs_access_token: str | None = None
 
     def __repr__(self) -> str:
         return (
@@ -77,10 +81,16 @@ class Settings:
             raise MosyleAuthError(f"MOSYLE_TIMEOUT must be a number: {exc}") from exc
         if not math.isfinite(timeout) or timeout <= 0:
             raise MosyleAuthError("MOSYLE_TIMEOUT must be a positive finite number")
+        logs_token = (source.get("MOSYLE_LOGS_ACCESS_TOKEN") or "").strip() or None
+        if logs_token and not (logs_token.isascii() and logs_token.isprintable()):
+            raise MosyleAuthError(
+                "MOSYLE_LOGS_ACCESS_TOKEN contains control or non-ASCII characters; re-copy it."
+            )
         return cls(
             access_token=token,
             email=email,
             password=password,
             base_url=base_url,
             timeout=timeout,
+            logs_access_token=logs_token,
         )

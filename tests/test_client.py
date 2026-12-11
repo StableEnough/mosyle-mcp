@@ -587,3 +587,142 @@ async def test_transport_error_maps_to_api_error() -> None:
     async with make_client(mock) as client:
         with pytest.raises(MosyleAPIError, match=r"Could not reach Mosyle API \(ConnectError\)"):
             await client.list_devices(os="mac")
+
+
+async def test_list_users_sends_filters() -> None:
+    mock = MosyleMock({"/v1/users": mosyle_ok([{"users": [USER_ROW]}])})
+    async with make_client(mock) as client:
+        await client.list_users(types=["ENDUSER"], name_like="Ja", assigned_devices=True)
+    assert mock.bodies[0]["options"] == {
+        "types": ["ENDUSER"],
+        "name_like": "Ja",
+        "assigned_devices": True,
+        "page": 1,
+    }
+
+
+async def test_user_and_group_write_payloads() -> None:
+    mock = MosyleMock({"/v1/users": mosyle_ok([]), "/v1/usergroups": mosyle_ok([])})
+    async with make_client(mock) as client:
+        await client.update_user("9", email="a@b.c")
+        await client.create_user_group(name="G", identifier="g", id_parent=2, endusers=[5])
+        await client.update_user_group("3", name="H")
+        await client.add_users_to_group(3, admins=[1])
+        await client.remove_users_from_group(3, endusers=[5])
+        with pytest.raises(MosyleAPIError):
+            await client.add_users_to_group(3)
+    assert mock.bodies == [
+        {"operation": "update_user", "iduser": "9", "email": "a@b.c"},
+        {
+            "operation": "create_usergroup",
+            "name": "G",
+            "identifier": "g",
+            "id_parent": 2,
+            "endusers": [5],
+        },
+        {"operation": "update_usergroup", "idusergroup": "3", "name": "H"},
+        {"operation": "insert_users", "idusergroup": 3, "admins": [1]},
+        {"operation": "remove_users", "idusergroup": 3, "endusers": [5]},
+    ]
+
+
+async def test_device_group_info_and_update() -> None:
+    mock = MosyleMock(
+        {"/v1/devicegroups": mosyle_ok([{"devicegroup": {"name": "Lab", "udids": ["U1", "U2"]}}])}
+    )
+    async with make_client(mock) as client:
+        info = await client.get_device_group_info(4, security_compliance_status="compliant")
+        await client.update_device_group_devices(4, add=["U3"])
+        with pytest.raises(MosyleAPIError):
+            await client.update_device_group_devices(4)
+    assert info.name == "Lab" and info.udids == ["U1", "U2"]
+    assert mock.bodies[0] == {
+        "operation": "get_info",
+        "options": {"iddevicegroup": 4, "security_compliance_status": "compliant"},
+    }
+    assert mock.bodies[1] == {"operation": "update_devices", "iddevicegroup": 4, "add": ["U3"]}
+
+
+async def test_lost_mode_and_activation_lock_payloads() -> None:
+    mock = MosyleMock({"/v1/lostmode": mosyle_ok([]), "/v1/devices": mosyle_ok([])})
+    async with make_client(mock) as client:
+        await client.lost_mode("enable", message="Call me", deviceudids=["U1"], phone_number="1")
+        await client.set_activation_lock(["U1"], enable=True, lost_message="hi")
+        await client.set_activation_lock(["U1"], enable=False, lost_message="ignored")
+        with pytest.raises(MosyleAPIError):
+            await client.lost_mode("enable", message="x")
+    assert mock.bodies == [
+        {"operation": "enable", "message": "Call me", "devices": ["U1"], "phone_number": "1"},
+        {"operation": "enable_activationlock", "devices": ["U1"], "lost_message": "hi"},
+        {"operation": "disable_activationlock", "devices": ["U1"]},
+    ]
+
+
+async def test_custom_attributes_payloads_and_listing() -> None:
+    row = {"Name": "Dept", "UniqueID": "dept", "Value": "IT", "LastUpdate": "1733788800"}
+    mock = MosyleMock({"/v1/devices": mosyle_ok([{"info": [row]}])})
+    async with make_client(mock) as client:
+        rows = await client.list_custom_device_attributes(os="mac", name="Dept")
+        await client.create_custom_device_attribute(
+            os="mac", unique_id="dept", name="Dept", value="IT", deviceudids=["U1"]
+        )
+        await client.assign_custom_device_attribute(
+            os="mac", unique_id="dept", value="HR", deviceudids=["U1"]
+        )
+        await client.update_custom_device_attribute(
+            os="mac", old_unique_id="dept", unique_id="d2", name="Dept", value="IT"
+        )
+        await client.remove_custom_device_attribute(os="mac", unique_id="dept", deviceudids=["U1"])
+        await client.delete_custom_device_attribute(os="mac", unique_id="dept")
+    assert rows[0].unique_id == "dept" and rows[0].value == "IT"
+    assert rows[0].last_update is not None and rows[0].last_update.startswith("2024")
+    assert [b["operation"] for b in mock.bodies] == [
+        "list_custom_device_attributes",
+        "create_custom_device_attributes",
+        "assign_custom_device_attributes",
+        "update_custom_device_attributes",
+        "remove_custom_device_attributes",
+        "delete_custom_device_attribute",
+    ]
+    assert mock.bodies[0] == {
+        "operation": "list_custom_device_attributes",
+        "os": "mac",
+        "name": "Dept",
+    }
+    assert mock.bodies[3]["old_unique_id"] == "dept"
+
+
+async def test_variables_logs_and_cisco_payloads() -> None:
+    log = {"action": "login", "username": "a", "action_date": "1", "ip": "1.2.3.4"}
+    mock = MosyleMock(
+        {
+            "/v1/variables": mosyle_ok([]),
+            "/v1/adminlogs": mosyle_ok([{"logs": [log]}]),
+            "/v1/logsstream": {"status": "OK", "response": {"Login": {"rows": []}}},
+            "/v1/ciscoise": mosyle_ok([]),
+            "/v1/getciscoise": mosyle_ok([{"x": 1}]),
+        }
+    )
+    async with make_client(mock) as client:
+        await client.save_custom_variable(name="V", value="1")
+        await client.delete_custom_variable(name="V")
+        logs = await client.list_action_logs(page=2, start_date=10, idusers=[1])
+        stream = await client.logs_stream(["Login"])
+        await client.cisco_ise_update("add", wifimac="aa", serialnumber="S", model="Mac")
+        await client.list_cisco_ise()
+    assert mock.bodies[0] == {"operation": "save", "name": "V", "value": "1"}
+    assert mock.bodies[1] == {"operation": "delete", "name": "V"}
+    assert mock.bodies[2] == {
+        "page": "2",
+        "filter_options": {"start_date": "10", "idusers": [1]},
+    }
+    assert logs[0].action == "login" and logs[0].ip == "1.2.3.4"
+    assert mock.bodies[3] == {"LogType": ["Login"], "page": 1}
+    assert stream == {"Login": {"rows": []}}
+    assert mock.bodies[4] == {
+        "action": "add",
+        "wifimac": "aa",
+        "serialnumber": "S",
+        "model": "Mac",
+    }
+    assert mock.bodies[5] == {"paging": "0"}

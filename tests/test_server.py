@@ -30,6 +30,28 @@ EXPECTED_TOOLS = {
     "list_device_groups",
     "list_user_groups",
     "mosyle_status",
+    "update_user",
+    "create_user_group",
+    "update_user_group",
+    "add_users_to_group",
+    "remove_users_from_group",
+    "get_device_group_info",
+    "update_device_group_devices",
+    "lost_mode",
+    "set_activation_lock",
+    "list_custom_device_attributes",
+    "create_custom_device_attribute",
+    "assign_custom_device_attribute",
+    "update_custom_device_attribute",
+    "remove_custom_device_attribute",
+    "delete_custom_device_attribute",
+    "list_custom_variables",
+    "save_custom_variable",
+    "delete_custom_variable",
+    "list_action_logs",
+    "logs_stream",
+    "cisco_ise_update",
+    "list_cisco_ise",
 }
 
 
@@ -338,3 +360,35 @@ async def test_lifespan_closes_owned_client() -> None:
     async with Client(create_server(settings, client=mosyle)):
         pass
     assert mosyle._client.is_closed
+
+
+@pytest.mark.parametrize(
+    ("tool", "args", "path"),
+    [
+        ("delete_custom_device_attribute", {"os": "mac", "unique_id": "d"}, "/v1/devices"),
+        ("delete_custom_variable", {"name": "V"}, "/v1/variables"),
+        ("set_activation_lock", {"deviceudids": ["U1"], "enable": True}, "/v1/devices"),
+    ],
+)
+async def test_new_destructive_tools_require_confirm(
+    tool: str, args: dict[str, object], path: str
+) -> None:
+    mock = MosyleMock({path: mosyle_ok([])})
+    async with Client(build_server(mock)) as client:
+        with pytest.raises(ToolError, match="confirm=true"):
+            await client.call_tool(tool, args)
+        await client.call_tool(tool, {**args, "confirm": True})
+    assert len(mock.requests) == 1
+
+
+async def test_disable_activation_lock_needs_no_confirm() -> None:
+    mock = MosyleMock({"/v1/devices": mosyle_ok([])})
+    async with Client(build_server(mock)) as client:
+        await client.call_tool("set_activation_lock", {"deviceudids": ["U1"], "enable": False})
+    assert mock.bodies[0]["operation"] == "disable_activationlock"
+
+
+async def test_logs_stream_requires_logs_token() -> None:
+    async with Client(build_server(MosyleMock())) as client:
+        with pytest.raises(ToolError, match="MOSYLE_LOGS_ACCESS_TOKEN"):
+            await client.call_tool("logs_stream", {"log_types": ["Login"]})

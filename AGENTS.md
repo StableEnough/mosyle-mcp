@@ -23,9 +23,10 @@ httpx2`), Pydantic v2.
   fields we have not seen, and a validation error on one row must not abort
   an inventory. Skip-and-continue is the established behavior in
   `_extract_rows`.
-- **Destructive operations stay gated.** `wipe_devices` and `change_to_limbo`
-  require `confirm=true` at the tool layer. Never add a path that calls the
-  client's wipe/limbo methods without that gate.
+- **Destructive operations stay gated.** `wipe_devices`, `change_to_limbo`,
+  `delete_custom_device_attribute`, `delete_custom_variable` and enabling
+  Activation Lock require `confirm=true` at the tool layer. Never add a path
+  that calls the matching client methods without that gate.
 - **Never log or return the access token.** `mosyle_status` is the model:
   report `token_configured: true`, never the value. `MOSYLE_BASE_URL` must
   be https; `mask_error_details=True` keeps library exception text out of

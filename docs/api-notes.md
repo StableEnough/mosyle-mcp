@@ -120,16 +120,32 @@ Handled defensively; do not build features on these:
 
 ## Documented but not implemented
 
-- `/users` `list_users` extra filters: `types`, `identifiers`,
-  `idusergroups`, `names`, `name_like`, `emails` (the client sends only
-  `idusers`).
-- `/users` `update_user`; `/usergroups` create/update/add/remove users;
-  `/devicegroups` `get_info`, add/remove device.
-- `/adminlogs` — action logs list; body has **no `operation` key**: top-level
-  `page` (string) + `filter_options` (`start_date`, `end_date`, `idusers`);
-  response rows under `logs` (`30-action-logs-list.md`).
-- `/logsstream` on `businessapilogs.mosyle.com/v1` — required `LogType`
-  array (zero_trust, action_logs, compliance, av, dns); separate admin
-  integration config (`33-mosyle-logs-stream.md`).
-- Custom device variables/attributes (`12`–`18`), lost mode (`10`),
-  activation lock (`11`), Cisco ISE (`31`–`32`).
+- `/users` `list_users` options `return_only_ids`, `return_count`,
+  `group_by_types`: each changes the response shape, so they are skipped.
+
+## Added from the official mirror (not yet seen against a live tenant)
+
+- `/users` `list_users` filters `types`, `identifiers`, `idusergroups`,
+  `names`, `name_like`, `emails`, `assigned_devices`; `update_user`
+  (`iduser` + optional `name`, `identifier`, `email`, `managedappleid`, `type`).
+- `/usergroups` `create_usergroup`, `update_usergroup`, `insert_users`,
+  `remove_users` (`admins`/`endusers` int arrays, at least one required).
+- `/devicegroups` `get_info` (response is a dict: `devicegroup.{name,udids}`)
+  and `update_devices` (top-level `iddevicegroup`, `add`, `remove`).
+- `/lostmode` operations `enable`, `disable`, `play_sound`, `request_location`
+  (`10-devices-lost-mode-ios.md`); `message` is required.
+- `/devices` `enable_activationlock` / `disable_activationlock` (`11`).
+- `/devices` custom attribute operations `list_custom_device_attributes`
+  (rows under `info`, PascalCase keys), `create_`, `assign_`, `update_`,
+  `remove_custom_device_attributes`, `delete_custom_device_attribute`
+  (`12`–`18`).
+- `/variables` `list`, `save`, `delete`.
+- `/adminlogs`: no `operation` key; `page` (string) + `filter_options`
+  (`start_date`, `end_date`, `idusers`); rows under `logs`
+  (`30-action-logs-list.md`).
+- `/logsstream` on `businessapilogs.mosyle.com/v1` with its own token
+  (`MOSYLE_LOGS_ACCESS_TOKEN`): body `LogType` array + `page`; response
+  returned raw (`33-mosyle-logs-stream.md`).
+- `/ciscoise` (`action` add/remove, `wifimac`, `serialnumber`, `model`) and
+  `/getciscoise` (`paging`); the docs give no response shape, so it is
+  returned raw (`31`–`32`).

@@ -32,6 +32,22 @@ Python managed with [uv](https://docs.astral.sh/uv/).
 | `create_user` | write | Create an end user (the API only creates ENDUSER) |
 | `change_to_limbo` | write (confirm) | Unassign devices from their users; requires `confirm=true` |
 | `wipe_devices` | write (confirm, DESTRUCTIVE) | Factory-reset devices by UDID and/or group; requires `confirm=true` |
+| `update_user` | write | Update a user's name, identifier, email, Managed Apple ID or type |
+| `create_user_group` / `update_user_group` | write | Create or edit a user group |
+| `add_users_to_group` | write | Add admins/end users to a user group |
+| `remove_users_from_group` | write (destructive hint) | Remove admins/end users from a user group |
+| `get_device_group_info` | read | Member UDIDs of one device group |
+| `update_device_group_devices` | write | Add/remove devices in a device group |
+| `lost_mode` | write (destructive hint) | iOS Lost Mode: enable, disable, play sound, request location |
+| `set_activation_lock` | write (confirm to enable) | Enable/disable MDM Activation Lock; enabling requires `confirm=true` |
+| `list_custom_device_attributes` | read | Custom device attributes of an OS family |
+| `create_` / `assign_` / `update_` / `remove_custom_device_attribute` | write | Manage custom attributes and their device assignments |
+| `delete_custom_device_attribute` | write (confirm, DESTRUCTIVE) | Delete an attribute everywhere; requires `confirm=true` |
+| `list_custom_variables` / `save_custom_variable` | read / write | Custom variables |
+| `delete_custom_variable` | write (confirm) | Delete a variable; requires `confirm=true` |
+| `list_action_logs` | read | One page of admin action logs, optional date/user filters |
+| `logs_stream` | read | Mosyle Logs Stream; needs `MOSYLE_LOGS_ACCESS_TOKEN` |
+| `cisco_ise_update` / `list_cisco_ise` | write / read | Cisco ISE device list |
 
 Wipe and limbo require an explicit `confirm=true` argument before any API
 call is made; destructive tools carry the MCP `destructiveHint` annotation.
@@ -76,6 +92,7 @@ Optional overrides:
 ```bash
 export MOSYLE_BASE_URL="https://businessapi.mosyle.com/v1"  # regional; https only
 export MOSYLE_TIMEOUT=30                                     # per-request seconds
+export MOSYLE_LOGS_ACCESS_TOKEN="..."                        # only for logs_stream (separate token)
 ```
 
 ## Run

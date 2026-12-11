@@ -26,8 +26,11 @@ from pydantic import BaseModel
 
 from .errors import MosyleAPIError, MosyleAuthError, raise_for_response
 from .models import (
+    ActionLog,
+    CustomAttribute,
     Device,
     DeviceGroup,
+    DeviceGroupInfo,
     LoginResult,
     OperationResult,
     OSFamily,
@@ -35,6 +38,7 @@ from .models import (
     UserGroup,
 )
 
+LOGS_BASE_URL = "https://businessapilogs.mosyle.com/v1"
 DEFAULT_BASE_URL = "https://businessapi.mosyle.com/v1"
 VERSION = version("mosyle-mcp")
 _USER_AGENT = f"mosyle-mcp/{VERSION}"
@@ -410,10 +414,58 @@ class MosyleClient:
         )
         return _operation_result(body)
 
-    async def list_users(self, *, iduser: int | None = None) -> list[User]:
-        """All users (``operation: list_users`` on ``/users``), every page."""
-        options: dict[str, Any] = {} if iduser is None else {"idusers": [iduser]}
+    async def list_users(
+        self,
+        *,
+        iduser: int | None = None,
+        types: list[str] | None = None,
+        identifiers: list[str] | None = None,
+        idusergroups: list[int] | None = None,
+        names: list[str] | None = None,
+        name_like: str | None = None,
+        emails: list[str] | None = None,
+        assigned_devices: bool = False,
+    ) -> list[User]:
+        """Users (``operation: list_users`` on ``/users``), every page, optionally filtered."""
+        options: dict[str, Any] = {}
+        if iduser is not None:
+            options["idusers"] = [iduser]
+        for key, value in (
+            ("types", types),
+            ("identifiers", identifiers),
+            ("idusergroups", idusergroups),
+            ("names", names),
+            ("name_like", name_like),
+            ("emails", emails),
+        ):
+            if value:
+                options[key] = value
+        if assigned_devices:
+            options["assigned_devices"] = True
         return await self._walk_pages("/users", "list_users", "users", User, options)
+
+    async def update_user(
+        self,
+        iduser: str,
+        *,
+        name: str | None = None,
+        identifier: str | None = None,
+        email: str | None = None,
+        managedappleid: str | None = None,
+        type: str | None = None,
+    ) -> OperationResult:
+        """Update a user (``operation: update_user`` on ``/users``); only given fields change."""
+        payload: dict[str, Any] = {"operation": "update_user", "iduser": iduser}
+        for key, value in (
+            ("name", name),
+            ("identifier", identifier),
+            ("email", email),
+            ("managedappleid", managedappleid),
+            ("type", type),
+        ):
+            if value is not None:
+                payload[key] = value
+        return await self._op("/users", payload)
 
     async def create_user(
         self, *, user_id: str, name: str, email: str | None = None
@@ -442,6 +494,294 @@ class MosyleClient:
     async def list_user_groups(self) -> list[UserGroup]:
         """All user groups (``operation: list_usergroup``), every page."""
         return await self._walk_pages("/usergroups", "list_usergroup", "usergroups", UserGroup, {})
+
+    async def create_user_group(
+        self,
+        *,
+        name: str,
+        identifier: str,
+        id_parent: int | None = None,
+        admins: list[int] | None = None,
+        endusers: list[int] | None = None,
+    ) -> OperationResult:
+        """Create a user group (``operation: create_usergroup`` on ``/usergroups``)."""
+        payload: dict[str, Any] = {
+            "operation": "create_usergroup",
+            "name": name,
+            "identifier": identifier,
+        }
+        if id_parent is not None:
+            payload["id_parent"] = id_parent
+        if admins:
+            payload["admins"] = admins
+        if endusers:
+            payload["endusers"] = endusers
+        return await self._op("/usergroups", payload)
+
+    async def update_user_group(
+        self,
+        idusergroup: str,
+        *,
+        name: str | None = None,
+        identifier: str | None = None,
+        id_parent: int | None = None,
+    ) -> OperationResult:
+        """Update a user group (``operation: update_usergroup``); only given fields change."""
+        payload: dict[str, Any] = {"operation": "update_usergroup", "idusergroup": idusergroup}
+        for key, value in (("name", name), ("identifier", identifier), ("id_parent", id_parent)):
+            if value is not None:
+                payload[key] = value
+        return await self._op("/usergroups", payload)
+
+    async def add_users_to_group(
+        self,
+        idusergroup: int,
+        *,
+        admins: list[int] | None = None,
+        endusers: list[int] | None = None,
+    ) -> OperationResult:
+        """Add users to a user group (``operation: insert_users``)."""
+        return await self._group_members("insert_users", idusergroup, admins, endusers)
+
+    async def remove_users_from_group(
+        self,
+        idusergroup: int,
+        *,
+        admins: list[int] | None = None,
+        endusers: list[int] | None = None,
+    ) -> OperationResult:
+        """Remove users from a user group (``operation: remove_users``)."""
+        return await self._group_members("remove_users", idusergroup, admins, endusers)
+
+    async def _group_members(
+        self,
+        operation: str,
+        idusergroup: int,
+        admins: list[int] | None,
+        endusers: list[int] | None,
+    ) -> OperationResult:
+        if not admins and not endusers:
+            raise MosyleAPIError(f"{operation} requires admins and/or endusers")
+        payload: dict[str, Any] = {"operation": operation, "idusergroup": idusergroup}
+        if admins:
+            payload["admins"] = admins
+        if endusers:
+            payload["endusers"] = endusers
+        return await self._op("/usergroups", payload)
+
+    async def get_device_group_info(
+        self, iddevicegroup: int, *, security_compliance_status: str | None = None
+    ) -> DeviceGroupInfo:
+        """Device UDIDs in one device group (``operation: get_info`` on ``/devicegroups``)."""
+        options: dict[str, Any] = {"iddevicegroup": iddevicegroup}
+        if security_compliance_status:
+            options["security_compliance_status"] = security_compliance_status
+        body = await self._post("/devicegroups", {"operation": "get_info", "options": options})
+        entries = _response_entries(body)
+        _raise_for_entries(body, entries, listing=False)
+        for entry in entries:
+            group = entry.get("devicegroup")
+            if isinstance(group, dict):
+                return DeviceGroupInfo.model_validate(group)
+        return DeviceGroupInfo()
+
+    async def update_device_group_devices(
+        self,
+        iddevicegroup: int,
+        *,
+        add: list[str] | None = None,
+        remove: list[str] | None = None,
+    ) -> OperationResult:
+        """Add/remove devices in a device group (``operation: update_devices``)."""
+        if not add and not remove:
+            raise MosyleAPIError("update_devices requires devices to add and/or remove")
+        payload: dict[str, Any] = {"operation": "update_devices", "iddevicegroup": iddevicegroup}
+        if add:
+            payload["add"] = add
+        if remove:
+            payload["remove"] = remove
+        return await self._op("/devicegroups", payload)
+
+    async def lost_mode(
+        self,
+        action: str,
+        *,
+        message: str,
+        deviceudids: list[str] | None = None,
+        groups: list[str] | None = None,
+        phone_number: str | None = None,
+    ) -> OperationResult:
+        """iOS Lost Mode (``/lostmode``): enable, disable, play_sound or request_location."""
+        if not deviceudids and not groups:
+            raise MosyleAPIError("lost mode requires device UDIDs or group IDs")
+        payload: dict[str, Any] = {"operation": action, "message": message}
+        if deviceudids:
+            payload["devices"] = deviceudids
+        if groups:
+            payload["groups"] = groups
+        if phone_number:
+            payload["phone_number"] = phone_number
+        return await self._op("/lostmode", payload)
+
+    async def set_activation_lock(
+        self, deviceudids: list[str], *, enable: bool, lost_message: str | None = None
+    ) -> OperationResult:
+        """MDM-initiated Activation Lock (``enable_activationlock``/``disable_activationlock``)."""
+        if not deviceudids:
+            raise MosyleAPIError("activation lock requires at least one device UDID")
+        payload: dict[str, Any] = {
+            "operation": "enable_activationlock" if enable else "disable_activationlock",
+            "devices": deviceudids,
+        }
+        if enable and lost_message:
+            payload["lost_message"] = lost_message
+        return await self._op("/devices", payload)
+
+    async def list_custom_device_attributes(
+        self, *, os: OSFamily, name: str | None = None
+    ) -> list[CustomAttribute]:
+        """Custom device attributes of an OS family (``list_custom_device_attributes``)."""
+        payload: dict[str, Any] = {"operation": "list_custom_device_attributes", "os": os}
+        if name:
+            payload["name"] = name
+        body = await self._post("/devices", payload)
+        return _extract_rows(body, "info", CustomAttribute)
+
+    async def create_custom_device_attribute(
+        self, *, os: OSFamily, unique_id: str, name: str, value: str, deviceudids: list[str]
+    ) -> OperationResult:
+        """Create a custom attribute and assign it to devices."""
+        return await self._op(
+            "/devices",
+            {
+                "operation": "create_custom_device_attributes",
+                "os": os,
+                "unique_id": unique_id,
+                "name": name,
+                "value": value,
+                "devices": deviceudids,
+            },
+        )
+
+    async def assign_custom_device_attribute(
+        self, *, os: OSFamily, unique_id: str, value: str, deviceudids: list[str]
+    ) -> OperationResult:
+        """Assign an existing custom attribute to devices."""
+        return await self._op(
+            "/devices",
+            {
+                "operation": "assign_custom_device_attributes",
+                "os": os,
+                "unique_id": unique_id,
+                "value": value,
+                "devices": deviceudids,
+            },
+        )
+
+    async def update_custom_device_attribute(
+        self, *, os: OSFamily, old_unique_id: str, unique_id: str, name: str, value: str
+    ) -> OperationResult:
+        """Update a custom attribute."""
+        return await self._op(
+            "/devices",
+            {
+                "operation": "update_custom_device_attributes",
+                "os": os,
+                "old_unique_id": old_unique_id,
+                "unique_id": unique_id,
+                "name": name,
+                "value": value,
+            },
+        )
+
+    async def remove_custom_device_attribute(
+        self, *, os: OSFamily, unique_id: str, deviceudids: list[str]
+    ) -> OperationResult:
+        """Unassign a custom attribute from devices."""
+        return await self._op(
+            "/devices",
+            {
+                "operation": "remove_custom_device_attributes",
+                "os": os,
+                "unique_id": unique_id,
+                "devices": deviceudids,
+            },
+        )
+
+    async def delete_custom_device_attribute(
+        self, *, os: OSFamily, unique_id: str
+    ) -> OperationResult:
+        """Delete a custom attribute everywhere."""
+        return await self._op(
+            "/devices",
+            {"operation": "delete_custom_device_attribute", "os": os, "unique_id": unique_id},
+        )
+
+    async def list_custom_variables(self) -> OperationResult:
+        """Custom variables (``operation: list`` on ``/variables``); response shape undocumented."""
+        return await self._op("/variables", {"operation": "list"})
+
+    async def save_custom_variable(self, *, name: str, value: str) -> OperationResult:
+        """Create or overwrite a custom variable (``operation: save`` on ``/variables``)."""
+        return await self._op("/variables", {"operation": "save", "name": name, "value": value})
+
+    async def delete_custom_variable(self, *, name: str) -> OperationResult:
+        """Delete a custom variable (``operation: delete`` on ``/variables``)."""
+        return await self._op("/variables", {"operation": "delete", "name": name})
+
+    async def list_action_logs(
+        self,
+        *,
+        page: int = 1,
+        start_date: int | None = None,
+        end_date: int | None = None,
+        idusers: list[int] | None = None,
+    ) -> list[ActionLog]:
+        """One page of administrative action logs (``/adminlogs``, no ``operation`` key)."""
+        payload: dict[str, Any] = {"page": str(page)}
+        filters: dict[str, Any] = {}
+        if start_date is not None:
+            filters["start_date"] = str(start_date)
+        if end_date is not None:
+            filters["end_date"] = str(end_date)
+        if idusers:
+            filters["idusers"] = idusers
+        if filters:
+            payload["filter_options"] = filters
+        body = await self._post("/adminlogs", payload)
+        return _extract_rows(body, "logs", ActionLog)
+
+    async def logs_stream(self, log_types: list[str], *, page: int = 1) -> dict[str, Any]:
+        """Mosyle Logs Stream (``/logsstream``); only valid on the logs API base URL.
+
+        Returns the raw ``response`` object: one block per requested log type.
+        """
+        body = await self._post("/logsstream", {"LogType": log_types, "page": page})
+        _raise_for_entries(body, _response_entries(body), listing=False)
+        response = body.get("response") if isinstance(body, dict) else None
+        return response if isinstance(response, dict) else {}
+
+    async def cisco_ise_update(
+        self, action: str, *, wifimac: str, serialnumber: str, model: str | None = None
+    ) -> OperationResult:
+        """Add or remove a device on the Cisco ISE list (``/ciscoise``, ``action`` key)."""
+        payload: dict[str, Any] = {
+            "action": action,
+            "wifimac": wifimac,
+            "serialnumber": serialnumber,
+        }
+        if model:
+            payload["model"] = model
+        return await self._op("/ciscoise", payload)
+
+    async def list_cisco_ise(self, *, paging: int = 0) -> dict[str, Any]:
+        """Devices on the Cisco ISE list (``/getciscoise``); response shape undocumented."""
+        body = await self._post("/getciscoise", {"paging": str(paging)})
+        _raise_for_entries(body, _response_entries(body), listing=False)
+        return body if isinstance(body, dict) else {}
+
+    async def _op(self, path: str, payload: dict[str, Any]) -> OperationResult:
+        return _operation_result(await self._post(path, payload))
 
 
 # ------------------------------------------------------------------- helpers

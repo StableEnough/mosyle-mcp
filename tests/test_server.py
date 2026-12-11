@@ -294,12 +294,18 @@ async def test_get_device_falls_back_to_udid() -> None:
     assert mock.bodies[1]["options"] == {"os": "mac", "deviceudids": ["UDID-9"]}
 
 
-async def test_assign_device_user_normalizes_keys() -> None:
+async def test_assign_device_user_requires_internal_user_id() -> None:
     mock = MosyleMock({"/v1/devices": mosyle_ok([])})
     server = build_server(mock)
     async with Client(server) as client:
         await client.call_tool(
-            "assign_device_user",
-            {"assignments": [{"user_id": "u1", "serial_number": "S1"}]},
+            "assign_device_user", {"assignments": [{"iduser": "100001", "serialnumber": "S1"}]}
         )
-    assert mock.bodies[0]["assign"] == [{"iduser": "u1", "serialnumber": "S1"}]
+        # The admin-set user_id is a different identifier; it must not pass as iduser.
+        with pytest.raises(ToolError):
+            await client.call_tool(
+                "assign_device_user", {"assignments": [{"user_id": "u1", "serialnumber": "S1"}]}
+            )
+    assert mock.bodies == [
+        {"operation": "assign_device_user", "assign": [{"iduser": "100001", "serialnumber": "S1"}]}
+    ]

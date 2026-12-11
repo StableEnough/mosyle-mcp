@@ -2,7 +2,8 @@
 
 Configuration comes from environment variables (see :mod:`mosyle_mcp.settings`):
 ``MOSYLE_ACCESS_TOKEN`` is required; ``MOSYLE_EMAIL``/``MOSYLE_PASSWORD``
-enable session login; ``MOSYLE_BASE_URL`` and ``MOSYLE_TIMEOUT`` are optional.
+enable the session login Mosyle's docs require for operations;
+``MOSYLE_BASE_URL`` and ``MOSYLE_TIMEOUT`` are optional.
 
 Run with::
 
@@ -13,7 +14,8 @@ from __future__ import annotations
 
 import asyncio
 import functools
-from typing import Annotated, Any
+from collections.abc import Awaitable, Callable
+from typing import Annotated, TypedDict
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
@@ -36,14 +38,15 @@ _INSTRUCTIONS = """\
 Mosyle Business API tools for Apple device management (macOS, iOS, iPadOS, tvOS, visionOS).
 
 Authentication is configured via environment variables before the server starts:
-MOSYLE_ACCESS_TOKEN (required), optionally MOSYLE_EMAIL and MOSYLE_PASSWORD for
-session-based login, MOSYLE_BASE_URL, MOSYLE_TIMEOUT.
+MOSYLE_ACCESS_TOKEN (required), MOSYLE_EMAIL and MOSYLE_PASSWORD for the session
+login Mosyle requires on operations, MOSYLE_BASE_URL, MOSYLE_TIMEOUT.
 
 Typical flow:
 - list_devices / list_all_devices to inventory devices (os is required by Mosyle)
 - list_users / list_device_groups / list_user_groups for directory data; device group
   ids feed the groups argument of the device commands
-- lock_device, restart_devices, update_device for day-to-day actions
+- lock_device, restart_devices, update_device for day-to-day actions (lock_device
+  is a screen lock, not Lost Mode)
 - wipe_devices and change_to_limbo require confirm=true; shutdown_devices is not gated
 
 All tool results are typed Pydantic models. API errors surface as tool errors
@@ -55,7 +58,14 @@ _OS = Annotated[
 ]
 
 
-def _wrap_client_errors(func: Any) -> Any:
+class Assignment(TypedDict):
+    iduser: Annotated[
+        str, Field(description="Internal Mosyle user id from list_users", min_length=1)
+    ]
+    serialnumber: Annotated[str, Field(description="Device serial number", min_length=1)]
+
+
+def _wrap_client_errors[**P, R](func: Callable[P, Awaitable[R]]) -> Callable[P, Awaitable[R]]:
     """Turn MosyleError into a ToolError so MCP clients see a clean message.
 
     FastMCP already converts unexpected exceptions into tool errors, but
@@ -64,7 +74,7 @@ def _wrap_client_errors(func: Any) -> Any:
     """
 
     @functools.wraps(func)
-    async def wrapper(*args: Any, **kwargs: Any) -> Any:
+    async def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
         try:
             return await func(*args, **kwargs)
         except MosyleError as exc:
@@ -119,7 +129,8 @@ def create_server(
             list[str] | None, Field(description="Filter by tags", max_length=1000)
         ] = None,
         models: Annotated[
-            list[str] | None, Field(description="Filter by device models", max_length=1000)
+            list[str] | None,
+            Field(description="Filter by model identifiers, e.g. iPad12,1", max_length=1000),
         ] = None,
         osversions: Annotated[
             list[str] | None, Field(description="Filter by OS versions", max_length=1000)
@@ -210,19 +221,12 @@ def create_server(
     async def update_device(
         serial_number: Annotated[str, Field(description="Device serial number")],
         asset_tag: Annotated[str | None, Field(description="New asset tag")] = None,
-        department: Annotated[str | None, Field(description="New department")] = None,
-        room: Annotated[str | None, Field(description="New room")] = None,
         notes: Annotated[str | None, Field(description="New notes")] = None,
     ) -> OperationResult:
-        """Update mutable device fields (asset tag, department, room, notes).
-
-        Only fields Mosyle's API is known to accept are exposed.
-        """
-        if asset_tag is None and department is None and room is None and notes is None:
+        """Update a device's asset tag and/or notes."""
+        if asset_tag is None and notes is None:
             raise ToolError("Provide at least one field to update")
-        return await mosyle.update_device(
-            serial_number, asset_tag=asset_tag, department=department, room=room, notes=notes
-        )
+        return await mosyle.update_device(serial_number, asset_tag=asset_tag, notes=notes)
 
     @mcp.tool(
         name="lock_device",
@@ -233,12 +237,19 @@ def create_server(
         deviceudids: Annotated[
             list[str], Field(description="Device UDIDs to lock", min_length=1, max_length=1000)
         ],
-        pin_code: Annotated[str, Field(description="6-digit passcode", pattern=r"^[0-9]{6}$")],
+        pin_code: Annotated[
+            str | None,
+            Field(
+                description="6-digit passcode, macOS only (ignored on iOS; Mosyle reuses "
+                "the last PIN when omitted)",
+                pattern=r"^[0-9]{6}$",
+            ),
+        ] = None,
         message: Annotated[
             str | None, Field(description="Message shown on the locked device")
         ] = None,
     ) -> OperationResult:
-        """Lock one or more devices with a passcode (Lost Mode style)."""
+        """Lock the screen of one or more devices (not Lost Mode)."""
         return await mosyle.lock_device(deviceudids, pin_code, message)
 
     @mcp.tool(
@@ -351,25 +362,19 @@ def create_server(
     @_wrap_client_errors
     async def assign_device_user(
         assignments: Annotated[
-            list[
-                Annotated[dict[str, str], Field(description='{"iduser": ..., "serialnumber": ...}')]
-            ],
+            list[Assignment],
             Field(
-                description="Assignments pairing user ids with device serials",
+                description="Pairs of internal user id (iduser from list_users, not the "
+                "user identifier) and device serial number",
                 min_length=1,
                 max_length=1000,
             ),
         ],
     ) -> OperationResult:
         """Assign users to devices (user-based enrollment pairing)."""
-        normalized = []
-        for item in assignments:
-            iduser = item.get("iduser") or item.get("user_id")
-            serialnumber = item.get("serialnumber") or item.get("serial_number")
-            if not iduser or not serialnumber:
-                raise ToolError("Each assignment needs 'iduser' and 'serialnumber' keys")
-            normalized.append({"iduser": iduser, "serialnumber": serialnumber})
-        return await mosyle.assign_device_user(normalized)
+        return await mosyle.assign_device_user(
+            [{"iduser": a["iduser"], "serialnumber": a["serialnumber"]} for a in assignments]
+        )
 
     # --------------------------------------------------------------- users
 
@@ -394,19 +399,10 @@ def create_server(
     async def create_user(
         user_id: Annotated[str, Field(description="User identifier set by the admin")],
         name: Annotated[str, Field(description="User's full name")],
-        user_type: Annotated[
-            str,
-            Field(
-                description="ENDUSER, GROUP_ADMIN, or ADMIN",
-                pattern=r"^(ENDUSER|GROUP_ADMIN|ADMIN)$",
-            ),
-        ] = "ENDUSER",
         email: Annotated[str | None, Field(description="User email")] = None,
     ) -> OperationResult:
-        """Create a Mosyle user account."""
-        return await mosyle.create_user(
-            user_id=user_id, name=name, user_type=user_type, email=email
-        )
+        """Create a Mosyle end user (the API only creates ENDUSER accounts)."""
+        return await mosyle.create_user(user_id=user_id, name=name, email=email)
 
     # -------------------------------------------------------------- groups
 

@@ -1,22 +1,17 @@
 """Typed, async client for the Mosyle Business API.
 
 The Mosyle Business API (https://businessapi.mosyle.com/v1) is a POST-per-
-operation JSON API. Official docs exist only in the Business admin UI; an
-unofficial Markdown mirror (github.com/StableEnough/mosyle-business-api-docs)
-plus third-party clients confirm the shapes encoded here:
-
-- PS-Mosyle (PowerShell): login flow, device list filters, lock/restart
-- terraform-provider-mosyle (Go): devices/users/devicegroups/usergroups
-  endpoints, list/list_users/list_devicegroup/list_usergroup operations,
-  create_user, assign_device_user, change_to_limbo
-- Community scripts: update_device, lock_device, restart_devices
+operation JSON API. Official docs exist only in the Business admin UI; the
+Markdown mirror (github.com/StableEnough/mosyle-business-api-docs) is the
+primary source for the shapes encoded here. Third-party clients
+(terraform-provider-mosyle, PS-Mosyle, community scripts) fill gaps.
 
 Auth: the API token (a JWT since 2024-02) goes in the ``accesstoken`` HTTP
-header. Operations that mutate state also expect ``Authorization: Basic
-base64(email:password)`` alongside it. ``POST /login`` with the token plus
-email/password returns a session ``Authorization`` bearer token in the
-response headers; this client prefers that session flow when admin
-credentials are supplied, and falls back to token-only auth otherwise.
+header. ``POST /login`` with the token plus admin email/password returns a
+24-hour session bearer token in the ``Authorization`` response header; the
+official docs require that bearer on every other endpoint. HTTP Basic
+(``base64(email:password)``) is deprecated by Mosyle and kept only as a
+fallback for tenants whose login returns no bearer.
 """
 
 from __future__ import annotations
@@ -140,8 +135,8 @@ class MosyleClient:
 
         POST /login with the accesstoken header and an email/password body.
         The session token arrives in the ``Authorization`` response header
-        (``Bearer <token>``) along with an ``Expires`` header; it is stored
-        and attached to subsequent operation requests.
+        (``Bearer <token>``, valid 24 hours); it is stored and attached to
+        subsequent operation requests.
         """
         if not self._email or not self._password:
             raise MosyleAuthError("login requires admin email and password")
@@ -268,41 +263,33 @@ class MosyleClient:
         serial_number: str,
         *,
         asset_tag: str | None = None,
-        department: str | None = None,
-        room: str | None = None,
         notes: str | None = None,
     ) -> OperationResult:
         """Update device fields (``operation: update_device`` on ``/devices``).
 
-        Only fields with evidence from community clients are exposed; the
-        asset tag is the best-documented one.
+        Official docs type ``asset_tag`` as array[string]; one tag is sent.
         """
         payload: dict[str, Any] = {"operation": "update_device", "serialnumber": serial_number}
         if asset_tag is not None:
-            payload["asset_tag"] = asset_tag
-        if department is not None:
-            payload["department"] = department
-        if room is not None:
-            payload["room"] = room
+            payload["asset_tag"] = [asset_tag]
         if notes is not None:
             payload["notes"] = notes
         body = await self._post("/devices", payload)
         return _operation_result(body)
 
     async def lock_device(
-        self, deviceudids: list[str], pin_code: str, message: str | None = None
+        self, deviceudids: list[str], pin_code: str | None = None, message: str | None = None
     ) -> OperationResult:
         """Lock devices (``operation: lock_device`` on ``/devices``).
 
-        ``pin_code`` is a 6-digit passcode per PS-Mosyle's client.
+        ``pin_code`` is a 6-digit macOS passcode; iOS ignores it and Mosyle
+        reuses the last PIN when it is omitted.
         """
         if not deviceudids:
             raise MosyleAPIError("lock_device requires at least one device UDID")
-        payload: dict[str, Any] = {
-            "operation": "lock_device",
-            "devices": deviceudids,
-            "pincode": pin_code,
-        }
+        payload: dict[str, Any] = {"operation": "lock_device", "devices": deviceudids}
+        if pin_code is not None:
+            payload["pincode"] = pin_code
         if message:
             payload["lockmessage"] = message
         body = await self._post("/devices", payload)
@@ -385,17 +372,16 @@ class MosyleClient:
         return await self._walk_pages("/users", "list_users", "users", User, options)
 
     async def create_user(
-        self, *, user_id: str, name: str, user_type: str = "ENDUSER", email: str | None = None
+        self, *, user_id: str, name: str, email: str | None = None
     ) -> OperationResult:
-        """Create a user (``operation: create_user`` on ``/users``).
+        """Create an end user (``operation: create_user`` on ``/users``).
 
-        ``user_type`` is one of ENDUSER, GROUP_ADMIN, ADMIN per
-        terraform-provider-mosyle.
+        Official docs allow only ``type: ENDUSER``.
         """
         payload: dict[str, Any] = {
             "operation": "create_user",
             "user_id": user_id,
-            "type": user_type,
+            "type": "ENDUSER",
             "name": name,
         }
         if email:

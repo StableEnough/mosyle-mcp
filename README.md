@@ -7,12 +7,13 @@ Built with [FastMCP](https://gofastmcp.com/), [httpx2](https://github.com/pydant
 (Pydantic's maintained fork of httpx), and [Pydantic v2](https://docs.pydantic.dev/) models.
 Python managed with [uv](https://docs.astral.sh/uv/).
 
-> **Heads up:** Mosyle publishes no public API reference. The endpoint and field
-> shapes encoded here were reconstructed from working third-party clients
-> (PS-Mosyle, terraform-provider-mosyle, snipe-it, runZero) and integration
-> guides. See [`docs/api-notes.md`](docs/api-notes.md) for the evidence trail
-> and confidence levels. Models are deliberately lenient: unknown API fields
-> are preserved, not rejected.
+> **Heads up:** Mosyle's official API docs live only in the admin console. The
+> shapes encoded here follow the Markdown mirror
+> ([StableEnough/mosyle-business-api-docs](https://github.com/StableEnough/mosyle-business-api-docs)),
+> with third-party clients (PS-Mosyle, terraform-provider-mosyle, snipe-it,
+> runZero) filling gaps. See [`docs/api-notes.md`](docs/api-notes.md) for the
+> evidence trail. Models are deliberately lenient: unknown API fields are
+> preserved, not rejected.
 
 ## Tools
 
@@ -25,12 +26,12 @@ Python managed with [uv](https://docs.astral.sh/uv/).
 | `list_device_groups` | read | All device groups of an OS family; ids feed `groups` targeting |
 | `list_user_groups` | read | All user groups (walks all pages) |
 | `mosyle_status` | read | Report configuration state (never returns the token) |
-| `update_device` | write | Update asset tag / department / room / notes |
-| `lock_device` | write | Lock devices with a 6-digit passcode |
+| `update_device` | write | Update asset tag / notes |
+| `lock_device` | write | Lock the screen (macOS 6-digit PIN optional); not Lost Mode |
 | `restart_devices` | write | Restart devices by UDID and/or device group |
 | `shutdown_devices` | write (destructive hint) | Shut down devices by UDID and/or device group |
 | `assign_device_user` | write | Pair users with devices |
-| `create_user` | write | Create an ENDUSER / GROUP_ADMIN / ADMIN |
+| `create_user` | write | Create an end user (the API only creates ENDUSER) |
 | `change_to_limbo` | write (confirm) | Unassign devices from their users; requires `confirm=true` |
 | `wipe_devices` | write (confirm, DESTRUCTIVE) | Factory-reset devices by UDID and/or group; requires `confirm=true` |
 
@@ -57,8 +58,9 @@ enable it. Export:
 export MOSYLE_ACCESS_TOKEN="***"   # required
 ```
 
-Optional — session-based authentication (required by some tenants; "Require
-User Credentials" is enabled by default for new integrations):
+Session authentication. Mosyle's docs require the login bearer token on every
+operation, and "Require User Credentials" is on by default for new
+integrations, so set both:
 
 ```bash
 export MOSYLE_EMAIL="mdm-admin@example.com"
@@ -66,9 +68,10 @@ export MOSYLE_PASSWORD="***"
 ```
 
 With both set, the server performs `POST /login` before the first API
-operation and uses the returned session bearer token; a transient login
-failure is retried on the next call. Without them it uses token-only
-auth (the `accesstoken` header alone).
+operation and uses the returned 24-hour session bearer token; a transient
+login failure is retried on the next call. Without them it sends the
+`accesstoken` header alone, which only works on tenants with user
+credentials disabled.
 
 Optional overrides:
 

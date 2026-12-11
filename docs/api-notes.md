@@ -16,7 +16,7 @@ Last researched: 2026-12-10.
 | POST-only operation endpoints; GET → 405 `{"status":405,"message":"INVALID_METHOD"}` | live probe (apis.io artifacts), runZero README | High |
 | Auth: JWT token in `accesstoken` HTTP header | runZero README table, PS-Mosyle, terraform-provider-mosyle | High |
 | Token-in-body → 401 `{"error":"accessToken Required"}` on Business | runZero README (failure-mode note), live probe | High |
-| `POST /login` body `{"email","password"}` + accesstoken header; session JWT returned in the **`Authorization` response header** with an `Expires` header | PS-Mosyle `Connect-Mosyle`, snipe-it `MosyleBusinessAdapterTest` | High |
+| `POST /login` body `{"email","password"}` + accesstoken header; session JWT (valid 24 h) returned in the **`Authorization` response header**; that bearer is required on every other endpoint, HTTP Basic is deprecated | mirror `01-first-steps.md`; PS-Mosyle `Connect-Mosyle`, snipe-it `MosyleBusinessAdapterTest` | High |
 | "Require User Credentials" enabled by default for new integrations, cannot be disabled | HPE ClearPass Mosyle guide | Medium |
 | Version in path (`/v1`); `/v2` → 404 | live probe | High |
 
@@ -43,32 +43,36 @@ Last researched: 2026-12-10.
 
 - Body: `serialnumber` + writable fields top-level. Official docs document
   `asset_tag` (array[string]), `tags` (array[string]), `device_name`,
-  `notes`, `lockmessage`. `department`/`room` remain unverified — kept
-  optional and unused by default.
+  `notes`, `lockmessage`. The client exposes `asset_tag` (sent as a
+  one-element array) and `notes`. The earlier undocumented
+  `department`/`room` were removed.
 - Sources: official mirror `docs/03-devices-update.md`; earlier: karpadiem
-  gist, snipe-it.
-- Confidence: High for the documented fields; Low for department/room.
+  gist (sent `asset_tag` as a bare string; unverified which form the live API
+  prefers), snipe-it.
+- Confidence: High.
 
 ### `POST /devices` — `operation: "lock_device"`
 
-- Body: `devices` (UDID list), `pincode` (6 digits), optional `lockmessage`.
-- Source: PS-Mosyle `Lock-MosyleDevice`. Confidence: Medium (single source).
+- Body: `devices` (UDID list), optional `pincode` (6 digits, macOS only;
+  ignored on iOS, last PIN reused when omitted), optional `lockmessage`.
+  Screen lock only; Lost Mode is a separate `/lostmode` endpoint (not
+  implemented).
+- Sources: mirror `docs/09-devices-lock.md`; PS-Mosyle `Lock-MosyleDevice`.
+  Confidence: High.
 
-### `POST /devices` — `operation: "restart_devices"`
+### `POST /devices` — `restart_devices` / `shutdown_devices` / `wipe_devices` / `change_to_limbo`
 
-- Body: `devices` (UDID list). Sources: PS-Mosyle
-  `Restart-MosyleDevice`, MOSBasic bulkops. Confidence: Medium.
-
-### `POST /devices` — `operation: "wipe_devices"` / `"change_to_limbo"`
-
-- Body: `devices` (UDID list). Sources: MOSBasic `iosLimboNWipe.sh`
-  (bulkops analog), terraform-provider-mosyle `resource_assignment.go`
-  (change_to_limbo on /devices). Confidence: Medium.
+- Body: `devices` (UDID list) and/or `groups` (device group ids).
+  `change_to_limbo` unassigns devices from their users.
+- Sources: mirror `docs/04`–`06`, `08`; earlier PS-Mosyle, MOSBasic,
+  terraform-provider-mosyle. Confidence: High.
 
 ### `POST /devices` — `operation: "assign_device_user"`
 
-- Body: `assign: [{"iduser": ..., "serialnumber": ...}]`.
-- Source: terraform-provider-mosyle `resource_assignment.go`. Confidence: High.
+- Body: `assign: [{"iduser": ..., "serialnumber": ...}]`. `iduser` is the
+  internal Mosyle id from `list_users`, not the admin-set `user_id`.
+- Sources: mirror `docs/07-devices-assign.md`, `docs/19-users-list.md`;
+  terraform-provider-mosyle `resource_assignment.go`. Confidence: High.
 
 ### `POST /users` — `operation: "list_users"`
 
@@ -79,8 +83,11 @@ Last researched: 2026-12-10.
 
 ### `POST /users` — `operation: "create_user"`
 
-- Body: `user_id`, `type` (ENDUSER|GROUP_ADMIN|ADMIN), `name`, optional email.
-- Source: terraform-provider-mosyle `resource_user.go`. Confidence: Medium.
+- Body: `user_id` (admin-set identifier), `type` (official docs allow only
+  `ENDUSER`; the client always sends it), `name`, optional `email`.
+- Sources: mirror `docs/20-users-create.md`; terraform-provider-mosyle
+  `resource_user.go` (listed GROUP_ADMIN/ADMIN, contradicted by the mirror).
+  Confidence: High.
 
 ### `POST /devicegroups` — `operation: "list_devicegroup"`
 
@@ -90,8 +97,8 @@ Last researched: 2026-12-10.
 
 ### `POST /usergroups` — `operation: "list_usergroup"`
 
-- Source: terraform-provider-mosyle `data_source_user_groups.go`.
-- Confidence: Medium (response key `usergroups`).
+- Rows under `usergroups`, id key `idusergroup`. Sources: mirror
+  `docs/22-user-groups-list.md`; terraform-provider-mosyle. Confidence: High.
 
 ## Response envelopes
 
@@ -148,23 +155,19 @@ else via pydantic `extra="allow"`.
 All confirmed by the mirror (2026-12-10 capture); none contradict the client,
 they are simply not exposed as tools yet:
 
-- `/devices` `shutdown_devices`, and the optional `groups` array on
-  wipe/restart/limbo/shutdown: implemented (commit 31a2e1e).
-- `/devices` `lock_device`: `devices`, `pincode` (6 digits), optional
-  `lockmessage` — matches the client exactly.
-- `/users` `list_users` options: `idusers` (array[int]), `types`,
-  `identifiers`, `idusergroups`, `names`, `name_like`, `emails`. The client
-  sends `idusers` for single-user lookups.
-- `/users` `create_user`/`update_user`; `/usergroups` create/update/add/
-  remove users; `/devicegroups` `get_info`, add/remove device.
+- `/users` `list_users` extra filters: `types`, `identifiers`,
+  `idusergroups`, `names`, `name_like`, `emails` (the client sends only
+  `idusers`).
+- `/users` `update_user`; `/usergroups` create/update/add/remove users;
+  `/devicegroups` `get_info`, add/remove device.
 - `/adminlogs` — action logs list; body has **no `operation` key**: top-level
   `page` (string) + `filter_options` (`start_date`, `end_date`, `idusers`);
   response rows under `logs`.
 - `/logsstream` on `businessapilogs.mosyle.com/v1` — required `LogType`
   array (zero_trust, action_logs, compliance, av, dns); separate admin
   integration config.
-- Custom device variables/attributes (articles 12–18), activation lock,
-  lost mode, Cisco ISE (articles 31–32, 51–53).
+- Custom device variables/attributes (articles 12–18), lost mode (10),
+  activation lock (11), Cisco ISE (31–32).
 
 ## Sources
 

@@ -173,6 +173,14 @@ async def test_lock_device_payload() -> None:
     assert body["lockmessage"] == "hold"
 
 
+async def test_lock_device_omits_pin_when_not_given() -> None:
+    """iOS ignores the PIN and Mosyle reuses the last one, so none must be invented."""
+    mock = MosyleMock({"/v1/devices": mosyle_ok([])})
+    async with make_client(mock) as client:
+        await client.lock_device(["UDID-1"])
+    assert mock.bodies[0] == {"operation": "lock_device", "devices": ["UDID-1"]}
+
+
 async def test_empty_device_list_for_lock_raises() -> None:
     mock = MosyleMock({"/v1/devices": mosyle_ok([])})
     async with make_client(mock) as client:
@@ -187,20 +195,18 @@ async def test_update_device_payload() -> None:
     assert mock.bodies[0] == {
         "operation": "update_device",
         "serialnumber": "SERIAL-1",
-        "asset_tag": "A-002",
+        "asset_tag": ["A-002"],
     }
 
 
 async def test_create_user_payload() -> None:
     mock = MosyleMock({"/v1/users": mosyle_ok([])})
     async with make_client(mock) as client:
-        await client.create_user(
-            user_id="jane", name="Jane Doe", user_type="ADMIN", email="j@x.com"
-        )
+        await client.create_user(user_id="jane", name="Jane Doe", email="j@x.com")
     assert mock.bodies[0] == {
         "operation": "create_user",
         "user_id": "jane",
-        "type": "ADMIN",
+        "type": "ENDUSER",
         "name": "Jane Doe",
         "email": "j@x.com",
     }

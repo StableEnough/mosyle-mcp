@@ -1,8 +1,8 @@
 """Pydantic models for the Mosyle Business API.
 
-Mosyle publishes no public API reference, so field evidence comes from
-third-party integrations (PS-Mosyle, terraform-provider-mosyle, runZero,
-community scripts) that talk to the live API. Consequences for this module:
+Field evidence comes from the Markdown mirror of Mosyle's admin-console API
+docs plus third-party integrations (PS-Mosyle, terraform-provider-mosyle,
+runZero, community scripts) that talk to the live API. Consequences:
 
 - Models are *lenient by design*: unknown fields are kept in ``extra`` rather
   than dropped or rejected, and field types are ``str | None`` where the
@@ -50,8 +50,8 @@ def _epoch_to_iso(value: Any) -> str | None:
 class Device(_Lenient):
     """A managed Apple device row from the ``list`` operation.
 
-    Only the fields with third-party evidence are declared; every other key
-    the API returned is preserved in ``extra`` (access via ``model_extra()``).
+    Only fields with documented or third-party evidence are declared; every
+    other key the API returned is preserved in ``extra`` (``model_extra``).
     """
 
     deviceudid: str | None = None

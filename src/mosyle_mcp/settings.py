@@ -72,7 +72,7 @@ class Settings:
         if not base_url.lower().startswith("https://"):
             raise MosyleAuthError("MOSYLE_BASE_URL must be an https:// URL")
         try:
-            timeout = float(source.get("MOSYLE_TIMEOUT", "30"))
+            timeout = float(source.get("MOSYLE_TIMEOUT") or "30")
         except ValueError as exc:
             raise MosyleAuthError(f"MOSYLE_TIMEOUT must be a number: {exc}") from exc
         if not math.isfinite(timeout) or timeout <= 0:

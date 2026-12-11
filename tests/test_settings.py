@@ -5,7 +5,7 @@ from __future__ import annotations
 import httpx2
 import pytest
 
-from mosyle_mcp.errors import MosyleAuthError, raise_for_response
+from mosyle_mcp.errors import MosyleAPIError, MosyleAuthError, raise_for_response
 from mosyle_mcp.settings import Settings
 
 
@@ -87,6 +87,11 @@ def test_raise_for_response_non_json_2xx() -> None:
 
 def test_raise_for_response_405_envelope() -> None:
     response = httpx2.Response(405, json={"status": 405, "message": "INVALID_METHOD"})
-    with pytest.raises(Exception) as exc_info:
+    with pytest.raises(MosyleAPIError) as exc_info:
         raise_for_response(response)
     assert "INVALID_METHOD" in str(exc_info.value)
+
+
+def test_settings_empty_timeout_uses_default() -> None:
+    settings = Settings.from_env({"MOSYLE_ACCESS_TOKEN": "tok", "MOSYLE_TIMEOUT": ""})
+    assert settings.timeout == 30.0

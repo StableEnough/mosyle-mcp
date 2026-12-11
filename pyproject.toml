@@ -2,14 +2,15 @@
 name = "mosyle-mcp"
 version = "0.1.0"
 description = "MCP server for the Mosyle Business API (Apple device management)"
+readme = "README.md"
 authors = [
     { name = "StableEnough", email = "297277851+StableEnough@users.noreply.github.com" }
 ]
 requires-python = ">=3.12"
 dependencies = [
-    "fastmcp>=4.2",
-    "httpx2>=2.18",
-    "pydantic>=2.14",
+    "fastmcp>=4.2,<5",
+    "httpx2>=2.18,<3",
+    "pydantic>=2.14,<3",
 ]
 
 [project.scripts]

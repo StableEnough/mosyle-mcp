@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 
@@ -509,3 +510,80 @@ async def test_operation_result_tolerates_non_int_paging_metadata() -> None:
     assert isinstance(result, OperationResult)
     assert result.rows is None
     assert result.status == "OK"
+
+
+async def test_concurrent_expiry_relogins_once() -> None:
+    """Calls that 401 together on one expired bearer share a single re-login."""
+    login_calls = {"n": 0}
+
+    def login_route(req: httpx2.Request) -> httpx2.Response:
+        login_calls["n"] += 1
+        return httpx2.Response(
+            200, json={}, headers={"Authorization": f"Bearer S{login_calls['n']}"}
+        )
+
+    stale_seen = {"n": 0}
+    all_stale = asyncio.Event()
+
+    async def op_route(req: httpx2.Request) -> httpx2.Response:
+        if req.headers["Authorization"] == "Bearer S1":
+            stale_seen["n"] += 1
+            if stale_seen["n"] == 3:
+                all_stale.set()
+            await all_stale.wait()  # every call is in flight on the stale bearer
+            return httpx2.Response(401, json={"error": "session expired"})
+        return httpx2.Response(200, json=mosyle_ok([{"devices": []}]))
+
+    mock = MosyleMock({"/v1/login": login_route, "/v1/devices": op_route})
+    async with make_client(mock, email="admin@example.com", password="pw") as client:
+        results = await asyncio.gather(*(client.list_devices(os="mac") for _ in range(3)))
+    assert results == [[], [], []]
+    assert login_calls["n"] == 2
+
+
+async def test_walk_continues_past_page_of_invalid_rows() -> None:
+    pages = [
+        [{**DEVICE_ROW, "deviceudid": "U1"}],
+        ["not-a-row"],
+        [{**DEVICE_ROW, "deviceudid": "U3"}],
+        [],
+    ]
+
+    def route(req: httpx2.Request) -> httpx2.Response:
+        page = json.loads(req.content)["options"]["page"]
+        return httpx2.Response(200, json=mosyle_ok([{"devices": pages[page - 1]}]))
+
+    mock = MosyleMock({"/v1/devices": route})
+    async with make_client(mock) as client:
+        devices = await client.list_all_devices(os="mac")
+    assert [d.identifier for d in devices] == ["U1", "U3"]
+
+
+async def test_walk_limit_stops_early() -> None:
+    def route(req: httpx2.Request) -> httpx2.Response:
+        page = json.loads(req.content)["options"]["page"]
+        row = {**DEVICE_ROW, "deviceudid": f"U{page}"}
+        return httpx2.Response(200, json=mosyle_ok([{"devices": [row]}]))
+
+    mock = MosyleMock({"/v1/devices": route})
+    async with make_client(mock) as client:
+        devices = await client.list_all_devices(os="mac", limit=2)
+    assert len(devices) == 3  # one past the limit so callers can detect overflow
+    assert len(mock.requests) == 3
+
+
+async def test_specific_columns_sent() -> None:
+    mock = MosyleMock({"/v1/devices": mosyle_ok([{"devices": [DEVICE_ROW]}])})
+    async with make_client(mock) as client:
+        await client.list_all_devices(os="mac", specific_columns=["serial_number"])
+    assert mock.bodies[0]["options"]["specific_columns"] == ["serial_number"]
+
+
+async def test_transport_error_maps_to_api_error() -> None:
+    def route(req: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectError("connection refused")
+
+    mock = MosyleMock({"/v1/devices": route})
+    async with make_client(mock) as client:
+        with pytest.raises(MosyleAPIError, match=r"Could not reach Mosyle API \(ConnectError\)"):
+            await client.list_devices(os="mac")

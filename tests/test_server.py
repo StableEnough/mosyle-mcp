@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import httpx2
 import pytest
 from conftest import DEVICE_ROW, MosyleMock, mosyle_ok
@@ -227,13 +229,13 @@ async def test_write_tool_annotations() -> None:
         tools = await client.list_tools()
     by_name = {t.name: t for t in tools}
     expected = {
-        "update_device": (False, True),
+        "update_device": (True, True),
         "lock_device": (False, True),
-        "restart_devices": (False, False),
+        "restart_devices": (True, False),
         "shutdown_devices": (True, False),
         "wipe_devices": (True, False),
         "change_to_limbo": (True, True),
-        "assign_device_user": (False, True),
+        "assign_device_user": (True, True),
         "create_user": (False, False),
     }
     for name, (destructive, idempotent) in expected.items():
@@ -309,3 +311,30 @@ async def test_assign_device_user_requires_internal_user_id() -> None:
     assert mock.bodies == [
         {"operation": "assign_device_user", "assign": [{"iduser": "100001", "serialnumber": "S1"}]}
     ]
+
+
+async def test_list_all_devices_fails_past_max_results() -> None:
+    def route(req: httpx2.Request) -> httpx2.Response:
+        page = json.loads(req.content)["options"]["page"]
+        row = {**DEVICE_ROW, "deviceudid": f"U{page}"}
+        return httpx2.Response(200, json=mosyle_ok([{"devices": [row]}]))
+
+    server = build_server(MosyleMock({"/v1/devices": route}))
+    async with Client(server) as client:
+        with pytest.raises(ToolError, match="More than 2 devices"):
+            await client.call_tool("list_all_devices", {"os": "mac", "max_results": 2})
+
+
+async def test_device_output_omits_null_fields() -> None:
+    mock = MosyleMock({"/v1/devices": mosyle_ok([{"devices": [{"deviceudid": "U1"}]}])})
+    async with Client(build_server(mock)) as client:
+        result = await client.call_tool("list_devices", {"os": "mac"})
+    assert (result.structured_content or {})["result"] == [{"deviceudid": "U1"}]
+
+
+async def test_lifespan_closes_owned_client() -> None:
+    settings = Settings(access_token="tok***", base_url="https://businessapi.mosyle.com/v1")
+    mosyle = MosyleClient(settings.access_token)
+    async with Client(create_server(settings, client=mosyle)):
+        pass
+    assert mosyle._client.is_closed

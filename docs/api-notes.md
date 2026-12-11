@@ -29,7 +29,8 @@ Last researched: 2026-12-10.
   (default 1), `page_size` (default 50), `enrolldate_start`/`_end`,
   `updatedate_start`/`_end`, `supervised`, `only_deviceudid`,
   `specific_columns`. Official docs confirm `page`/`page_size` are honored
-  and 1-based (default 1) — the old "unconfirmed" caveat is resolved.
+  and 1-based (default 1). The tools expose `specific_columns`; full rows
+  carry ~75 attributes, so `list_all_devices` also caps results.
 - Sources: official mirror `docs/02-devices-list.md`; earlier:
   terraform-provider-mosyle, PS-Mosyle, karpadiem gist, runZero.
 - Pagination: Mosyle reports **no total count** in the list response beyond

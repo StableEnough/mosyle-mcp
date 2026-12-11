@@ -20,7 +20,7 @@ Python managed with [uv](https://docs.astral.sh/uv/).
 | Tool | Kind | Description |
 |------|------|-------------|
 | `list_devices` | read | One page of devices for an OS family (`os` required by Mosyle), with filters |
-| `list_all_devices` | read | Every device of an OS family (walks all pages) |
+| `list_all_devices` | read | Every device of an OS family (walks all pages; `specific_columns` trims rows, fails past `max_results`, default 1000) |
 | `get_device` | read | Fetch one device by serial or UDID within an OS family |
 | `list_users` | read | All Mosyle users (walks all pages) |
 | `list_device_groups` | read | All device groups of an OS family; ids feed `groups` targeting |
@@ -95,7 +95,7 @@ Or with any MCP client, e.g. Claude Desktop / omp:
       "command": "uv",
       "args": ["run", "--directory", "/path/to/mosyle-mcp", "mosyle-mcp"],
       "env": {
-        "MOSYLE_ACCESS_TOKEN": "<your-t…oken>"
+        "MOSYLE_ACCESS_TOKEN": "<your-access-token>"
       }
     }
   }

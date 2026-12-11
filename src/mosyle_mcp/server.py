@@ -12,16 +12,16 @@ Run with::
 
 from __future__ import annotations
 
-import asyncio
 import functools
-from collections.abc import Awaitable, Callable
-from typing import Annotated, TypedDict
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from typing import Annotated, Any, TypedDict
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from pydantic import Field
 
-from .client import DEFAULT_BASE_URL, MosyleClient
+from .client import DEFAULT_BASE_URL, VERSION, MosyleClient
 from .errors import MosyleAuthError, MosyleError
 from .models import (
     Device,
@@ -55,6 +55,14 @@ with Mosyle's own message.
 
 _OS = Annotated[
     OSFamily, Field(description="OS family (required by Mosyle): mac, ios, tvos, visionos")
+]
+_COLUMNS = Annotated[
+    list[str] | None,
+    Field(
+        description="Return only these device attributes, e.g. serial_number, device_name, "
+        "osversion, date_last_beat; omit for all (~75 per device, large)",
+        max_length=100,
+    ),
 ]
 
 
@@ -90,8 +98,7 @@ def create_server(
 
     ``client`` overrides the tenant client (used by tests with a mock
     transport); production code passes only ``settings``. The client is
-    attached to the server as ``_mosyle_client`` so ``main()`` can close
-    it when the process exits.
+    closed when the server's lifespan ends.
     """
     resolved = settings or Settings.from_env()
     mosyle = client or MosyleClient(
@@ -102,14 +109,21 @@ def create_server(
         timeout=resolved.timeout,
     )
 
+    @asynccontextmanager
+    async def close_client(_server: FastMCP) -> AsyncIterator[dict[str, Any]]:
+        try:
+            yield {}
+        finally:
+            await mosyle.aclose()
+
     mcp = FastMCP(
         name="mosyle",
-        version="0.1.0",
+        version=VERSION,
         instructions=_INSTRUCTIONS,
         # Unexpected exceptions (transport libraries) can echo request data; ToolError still shows.
         mask_error_details=True,
+        lifespan=close_client,
     )
-    mcp._mosyle_client = mosyle  # type: ignore[attr-defined]  # lifecycle hook for run()
     # ------------------------------------------------------------- devices
 
     @mcp.tool(
@@ -139,13 +153,14 @@ def create_server(
         page_size: Annotated[
             int | None, Field(description="Devices per page (Mosyle default 50)", ge=1, le=2000)
         ] = None,
+        specific_columns: _COLUMNS = None,
     ) -> list[Device]:
         """List managed Apple devices with optional filters.
 
         Returns one page of devices. Each device carries its well-known
         fields (serial, name, OS, model, user, tags, IPs, MACs, check-in
-        times) plus every extra field Mosyle returned, preserved under the
-        model's extra attribute.
+        times) plus every extra field Mosyle returned. Use specific_columns
+        to keep large pages small.
         """
         return await mosyle.list_devices(
             os=os,
@@ -156,6 +171,7 @@ def create_server(
             osversions=osversions,
             page=page,
             page_size=page_size,
+            specific_columns=specific_columns,
         )
 
     @mcp.tool(
@@ -172,14 +188,28 @@ def create_server(
         page_size: Annotated[
             int, Field(description="Devices per request page", ge=1, le=2000)
         ] = 500,
+        specific_columns: _COLUMNS = None,
+        max_results: Annotated[
+            int,
+            Field(description="Fail instead of returning more devices than this", ge=1),
+        ] = 1000,
     ) -> list[Device]:
         """Page through the full device inventory of an OS family.
 
         Mosyle reports no total count, so this walks pages until an empty
-        page and stops if the server repeats a page. Use for inventories
-        that fit in memory; for huge fleets prefer list_devices with filters.
+        page. Full rows are large: pass specific_columns for fleet-wide
+        questions. Errors out past max_results so a huge fleet cannot flood
+        the conversation.
         """
-        return await mosyle.list_all_devices(os=os, page_size=page_size)
+        devices = await mosyle.list_all_devices(
+            os=os, page_size=page_size, specific_columns=specific_columns, limit=max_results
+        )
+        if len(devices) > max_results:
+            raise ToolError(
+                f"More than {max_results} devices; narrow with list_devices filters, "
+                "pass specific_columns, or raise max_results."
+            )
+        return devices
 
     @mcp.tool(
         name="get_device",
@@ -215,7 +245,7 @@ def create_server(
 
     @mcp.tool(
         name="update_device",
-        annotations={"title": "Update device", "destructiveHint": False, "idempotentHint": True},
+        annotations={"title": "Update device", "destructiveHint": True, "idempotentHint": True},
     )
     @_wrap_client_errors
     async def update_device(
@@ -254,7 +284,7 @@ def create_server(
 
     @mcp.tool(
         name="restart_devices",
-        annotations={"title": "Restart devices", "destructiveHint": False, "idempotentHint": False},
+        annotations={"title": "Restart devices", "destructiveHint": True, "idempotentHint": False},
     )
     @_wrap_client_errors
     async def restart_devices(
@@ -355,7 +385,7 @@ def create_server(
         name="assign_device_user",
         annotations={
             "title": "Assign user to device",
-            "destructiveHint": False,
+            "destructiveHint": True,
             "idempotentHint": True,
         },
     )
@@ -428,7 +458,7 @@ def create_server(
 
     @mcp.tool(
         name="mosyle_status",
-        annotations={"title": "Server status", "readOnlyHint": True},
+        annotations={"title": "Server status", "readOnlyHint": True, "openWorldHint": False},
     )
     async def mosyle_status() -> ServerStatus:
         """Report server configuration state (never returns the token itself)."""
@@ -448,13 +478,7 @@ def main() -> None:
         settings = Settings.from_env()
     except MosyleAuthError as exc:
         raise SystemExit(f"mosyle-mcp: {exc}") from None
-    server = create_server(settings)
-    client = getattr(server, "_mosyle_client", None)
-    try:
-        server.run()
-    finally:
-        if isinstance(client, MosyleClient):
-            asyncio.run(client.aclose())
+    create_server(settings).run()
 
 
 if __name__ == "__main__":

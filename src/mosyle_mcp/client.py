@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
+from importlib.metadata import version
 from typing import Any
 
 import httpx2
@@ -36,7 +37,8 @@ from .models import (
 )
 
 DEFAULT_BASE_URL = "https://businessapi.mosyle.com/v1"
-_USER_AGENT = "mosyle-mcp/0.1.0"
+VERSION = version("mosyle-mcp")
+_USER_AGENT = f"mosyle-mcp/{VERSION}"
 # Hard stop for the paginating walk; defense in depth, not reached in practice.
 _MAX_WALK_PAGES = 20000
 
@@ -140,10 +142,10 @@ class MosyleClient:
         """
         if not self._email or not self._password:
             raise MosyleAuthError("login requires admin email and password")
-        response = await self._client.post(
+        response = await self._send(
             "/login",
-            headers={"accesstoken": self._access_token},
-            json={"email": self._email, "password": self._password},
+            {"accesstoken": self._access_token},
+            {"email": self._email, "password": self._password},
         )
         raise_for_response(response)
         auth_header = response.headers.get("Authorization") or response.headers.get("authorization")
@@ -166,27 +168,45 @@ class MosyleClient:
 
     # ------------------------------------------------------------- operations
 
+    async def _send(
+        self, path: str, headers: dict[str, str], payload: dict[str, Any]
+    ) -> httpx2.Response:
+        # Transport errors are not MosyleErrors; the server would mask them to a bare failure.
+        try:
+            return await self._client.post(path, headers=headers, json=payload)
+        except httpx2.TimeoutException:
+            raise MosyleAPIError(
+                "Mosyle API request timed out; retry, or raise MOSYLE_TIMEOUT"
+            ) from None
+        except httpx2.TransportError as exc:
+            raise MosyleAPIError(f"Could not reach Mosyle API ({type(exc).__name__})") from None
+
     async def _post(self, path: str, payload: dict[str, Any]) -> Any:
         await self.ensure_session()
-        response = await self._client.post(path, headers=self._auth_headers(), json=payload)
-        if (
-            response.status_code == 401
-            and self._email
-            and self._password
-            and self._session_bearer is not None
-        ):
+        sent_bearer = self._session_bearer
+        response = await self._send(path, self._auth_headers(), payload)
+        if response.status_code == 401 and sent_bearer is not None:
             # Session token expired: re-login once and retry the operation.
-            # If the re-login yields no bearer, re-arm the sentinel so the
-            # next call can try the session flow again instead of 401ing
-            # forever on Basic auth.
-            self._session_bearer = None
-            self._login_attempted = False
-            await self.ensure_session()
-            if self._session_bearer is None:
-                self._login_attempted = False
-            response = await self._client.post(path, headers=self._auth_headers(), json=payload)
+            await self._relogin(sent_bearer)
+            response = await self._send(path, self._auth_headers(), payload)
         raise_for_response(response)
         return _json_or_empty(response)
+
+    async def _relogin(self, stale_bearer: str) -> None:
+        """Replace an expired session bearer, once across concurrent callers.
+
+        Calls that 401'd on the same bearer queue on the lock; only the first
+        logs in, the rest reuse its new bearer. If the re-login yields no
+        bearer (or fails), the sentinel stays unset so the next call tries the
+        session flow again instead of 401ing forever on Basic auth.
+        """
+        async with self._login_lock:
+            if self._session_bearer != stale_bearer:
+                return
+            self._session_bearer = None
+            self._login_attempted = False
+            await self.login()
+            self._login_attempted = self._session_bearer is not None
 
     async def list_devices(
         self,
@@ -199,11 +219,13 @@ class MosyleClient:
         osversions: list[str] | None = None,
         page: int | None = None,
         page_size: int | None = None,
+        specific_columns: list[str] | None = None,
     ) -> list[Device]:
         """List one page of devices (``operation: list`` on ``/devices``).
 
         ``os`` is required by the API (it answers ``Missing key: os``
         otherwise). Pages are 1-based; the server default page size is 50.
+        ``specific_columns`` limits each row to those attributes (default all).
         """
         options: dict[str, Any] = {"os": os}
         if serial_numbers:
@@ -220,35 +242,59 @@ class MosyleClient:
             options["page"] = page
         if page_size is not None:
             options["page_size"] = page_size
+        if specific_columns:
+            options["specific_columns"] = specific_columns
         body = await self._post("/devices", {"operation": "list", "options": options})
         return _extract_rows(body, "devices", Device)
 
-    async def list_all_devices(self, *, os: OSFamily, page_size: int = 500) -> list[Device]:
-        """Every device of an OS family, walking 1-based pages until an empty one."""
-        return await self._walk_pages(
-            "/devices", "list", "devices", Device, {"os": os, "page_size": page_size}
-        )
+    async def list_all_devices(
+        self,
+        *,
+        os: OSFamily,
+        page_size: int = 500,
+        specific_columns: list[str] | None = None,
+        limit: int | None = None,
+    ) -> list[Device]:
+        """Every device of an OS family, walking 1-based pages until an empty one.
+
+        With ``limit``, the walk stops as soon as more than ``limit`` devices
+        are collected, so callers can detect an oversized result cheaply.
+        """
+        options: dict[str, Any] = {"os": os, "page_size": page_size}
+        if specific_columns:
+            options["specific_columns"] = specific_columns
+        return await self._walk_pages("/devices", "list", "devices", Device, options, limit=limit)
 
     async def _walk_pages[T: BaseModel](
-        self, path: str, operation: str, key: str, model: type[T], options: dict[str, Any]
+        self,
+        path: str,
+        operation: str,
+        key: str,
+        model: type[T],
+        options: dict[str, Any],
+        *,
+        limit: int | None = None,
     ) -> list[T]:
         """Collect all pages of a list operation.
 
-        Mosyle reports no reliable total, so the walk ends on an empty page.
-        A page identical to the previous one (server not advancing) also ends
-        it rather than looping forever.
+        Mosyle reports no reliable total, so the walk ends on a page with no
+        raw rows; a page whose rows all fail validation must not end it, or
+        the result is silently truncated. A page identical to the previous
+        one (server not advancing) also ends it rather than looping forever.
         """
         collected: list[T] = []
-        previous: list[T] | None = None
+        previous: list[Any] | None = None
         for page in range(1, _MAX_WALK_PAGES + 1):
             body = await self._post(
                 path, {"operation": operation, "options": {**options, "page": page}}
             )
-            batch = _extract_rows(body, key, model)
-            if not batch or batch == previous:
+            raw = _raw_rows(body, key)
+            if not raw or raw == previous:
                 return collected
-            collected.extend(batch)
-            previous = batch
+            collected.extend(_validate_rows(raw, key, model))
+            if limit is not None and len(collected) > limit:
+                return collected
+            previous = raw
         _logger.warning(
             "%s %s: hit %d-page walk cap; returning %d rows",
             path,
@@ -481,38 +527,45 @@ def _response_entries(body: Any) -> list[dict[str, Any]]:
     return entries
 
 
-def _extract_rows[T: BaseModel](body: Any, key: str, model: type[T]) -> list[T]:
-    """Pull ``response[*][key]`` rows out of the envelope and validate them.
-
-    Rows that fail validation are skipped rather than raising: one malformed
-    row must not abort a tenant-wide inventory. A total skip (candidates
-    present, zero rows parsed) is logged so a renamed key is diagnosable
-    instead of looking like an empty fleet.
-    """
-    rows: list[T] = []
+def _raw_rows(body: Any, key: str) -> list[Any]:
+    """Pull unvalidated ``response[*][key]`` items out of the envelope."""
     entries = _response_entries(body)
     _raise_for_entries(body, entries, listing=True)
+    raw: list[Any] = []
     for entry in entries:
         candidates = entry.get(key)
-        if not isinstance(candidates, list) or not candidates:
+        if isinstance(candidates, list):
+            raw.extend(candidates)
+    return raw
+
+
+def _validate_rows[T: BaseModel](raw: list[Any], key: str, model: type[T]) -> list[T]:
+    """Validate rows, skipping bad ones.
+
+    One malformed row must not abort a tenant-wide inventory. A total skip
+    (items present, zero rows parsed) is logged so a renamed key is
+    diagnosable instead of looking like an empty fleet.
+    """
+    rows: list[T] = []
+    for item in raw:
+        if not isinstance(item, dict):
             continue
-        parsed = 0
-        for item in candidates:
-            if not isinstance(item, dict):
-                continue
-            try:
-                rows.append(model.model_validate(item))
-                parsed += 1
-            except Exception:  # noqa: BLE001 - lenient by design
-                continue
-        if parsed == 0:
-            _logger.warning(
-                "Mosyle response key %r present with %d item(s) but none validated as %s",
-                key,
-                len(candidates),
-                model.__name__,
-            )
+        try:
+            rows.append(model.model_validate(item))
+        except Exception:  # noqa: BLE001 - lenient by design
+            continue
+    if raw and not rows:
+        _logger.warning(
+            "Mosyle response key %r present with %d item(s) but none validated as %s",
+            key,
+            len(raw),
+            model.__name__,
+        )
     return rows
+
+
+def _extract_rows[T: BaseModel](body: Any, key: str, model: type[T]) -> list[T]:
+    return _validate_rows(_raw_rows(body, key), key, model)
 
 
 def _operation_result(body: Any) -> OperationResult:

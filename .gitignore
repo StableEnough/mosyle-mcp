@@ -13,10 +13,13 @@ dist/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+.coverage
+htmlcov/
 
 # Env files (never commit credentials)
 .env
 .env.*
+!.env.example
 .envrc
 .mcp.json
 *.pem

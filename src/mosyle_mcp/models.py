@@ -18,7 +18,15 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    field_validator,
+    model_serializer,
+)
 
 OSFamily = Literal["mac", "ios", "tvos", "visionos"]
 
@@ -27,6 +35,11 @@ class _Lenient(BaseModel):
     """Base model: tolerate unknown keys and null-heavy payloads."""
 
     model_config = ConfigDict(extra="allow", populate_by_name=True)
+
+    @model_serializer(mode="wrap")
+    def _drop_none(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        # Unset fields would otherwise bloat every row of a large inventory with nulls.
+        return {k: v for k, v in handler(self).items() if v is not None}
 
 
 def _epoch_to_iso(value: Any) -> str | None:

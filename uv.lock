@@ -802,9 +802,9 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "fastmcp", specifier = ">=4.2" },
-    { name = "httpx2", specifier = ">=2.18" },
-    { name = "pydantic", specifier = ">=2.14" },
+    { name = "fastmcp", specifier = ">=4.2,<5" },
+    { name = "httpx2", specifier = ">=2.18,<3" },
+    { name = "pydantic", specifier = ">=2.14,<3" },
 ]
 
 [package.metadata.requires-dev]

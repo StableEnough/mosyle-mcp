@@ -431,3 +431,28 @@ async def test_elicitation_is_the_gate_when_client_supports_it(answer: str) -> N
                 await client.call_tool("wipe_devices", args)
     assert len(prompts) == 1 and "1 device" in prompts[0]
     assert len(mock.requests) == (1 if answer == "accept_true" else 0)
+
+
+@pytest.mark.parametrize("answer", ["yes", "no", "decline"])
+async def test_modern_protocol_elicits_via_input_required(answer: str) -> None:
+    prompts: list[str] = []
+
+    async def handler(
+        message: str, response_type: Any, params: Any, context: Any
+    ) -> ElicitResult[Any]:
+        prompts.append(message)
+        if answer == "decline":
+            return ElicitResult(action="decline")
+        return ElicitResult(action="accept", content={"approve": answer == "yes"})
+
+    mock = MosyleMock({"/v1/devices": mosyle_ok([])})
+    async with Client(build_server(mock), elicitation_handler=handler) as client:
+        assert client.protocol_version != "legacy" and "2026" in str(client.protocol_version)
+        args = {"deviceudids": ["U1"], "confirm": answer != "yes"}  # confirm cannot bypass
+        if answer == "yes":
+            await client.call_tool("wipe_devices", args)
+        else:
+            with pytest.raises(ToolError, match="did not approve"):
+                await client.call_tool("wipe_devices", args)
+    assert len(prompts) == 1
+    assert len(mock.requests) == (1 if answer == "yes" else 0)

@@ -13,6 +13,8 @@ Run with::
 from __future__ import annotations
 
 import functools
+import hashlib
+import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -21,7 +23,13 @@ from typing import Annotated, Any, Literal, TypedDict
 from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.skills.provider import SkillsDirectoryProvider
-from mcp.types import ClientCapabilities, ElicitationCapability
+from mcp.types import (
+    ClientCapabilities,
+    ElicitationCapability,
+    ElicitRequest,
+    ElicitRequestFormParams,
+    InputRequiredResult,
+)
 from pydantic import Field
 
 from .client import DEFAULT_BASE_URL, LOGS_BASE_URL, VERSION, MosyleClient
@@ -100,32 +108,63 @@ def _wrap_client_errors[**P, R](func: Callable[P, Awaitable[R]]) -> Callable[P, 
     return wrapper
 
 
+_APPROVAL_KEY = "approve"
+_DENIED = "Cancelled: the user did not approve this action."
+
+
 def _targets(udids: list[str] | None, groups: list[str] | None) -> str:
     return f"{len(udids or [])} device(s) and {len(groups or [])} group(s)"
 
 
-async def _authorize(ctx: Context, confirm: bool, prompt: str, refusal: str) -> None:
-    """Gate a destructive call: ask the human via MCP elicitation, else require confirm=true.
+async def _authorize(
+    ctx: Context, confirm: bool, prompt: str, refusal: str, args: dict[str, Any]
+) -> InputRequiredResult | None:
+    """Gate a destructive call. None means approved; otherwise return the result to the client.
 
-    When the client supports elicitation the human's answer is final, so a model
-    cannot self-approve by passing confirm=true. Other clients (and the 2026-07
-    protocol era, which has no server-initiated requests) fall back to the flag.
+    When the client supports elicitation the user's answer is final, so a model
+    cannot self-approve by passing confirm=true: on the handshake protocol the
+    server asks inline; on 2026-07-28 it returns an InputRequiredResult, and the
+    client retries the same call with the answer (bound to `args` via request
+    state). Other clients fall back to confirm=true.
     """
-    rc = ctx.request_context
-    can_elicit = (
-        rc is not None
-        and not ctx._is_modern_protocol()
-        and ctx.session.check_client_capability(
-            ClientCapabilities(elicitation=ElicitationCapability())
-        )
+    elicits = ctx.request_context is not None and ctx.session.check_client_capability(
+        ClientCapabilities(elicitation=ElicitationCapability())
     )
-    if not can_elicit:
+    if not elicits:
         if not confirm:
             raise ToolError(refusal)
-        return
-    result = await ctx.elicit(prompt, response_type=bool)
-    if result.action != "accept" or not result.data:
-        raise ToolError("Cancelled: the user did not approve this action.")
+        return None
+    if not ctx._is_modern_protocol():
+        result = await ctx.elicit(prompt, response_type=bool)
+        if result.action != "accept" or not result.data:
+            raise ToolError(_DENIED)
+        return None
+    binding = hashlib.sha256(json.dumps([prompt, args], sort_keys=True).encode()).hexdigest()
+    answer = (ctx.input_responses or {}).get(_APPROVAL_KEY)
+    if answer is None:
+        return InputRequiredResult(
+            input_requests={
+                _APPROVAL_KEY: ElicitRequest(
+                    params=ElicitRequestFormParams(
+                        message=prompt,
+                        requested_schema={
+                            "type": "object",
+                            "properties": {"approve": {"type": "boolean", "title": "Approve"}},
+                            "required": ["approve"],
+                        },
+                    )
+                )
+            },
+            request_state=binding,
+        )
+    content = getattr(answer, "content", None) or {}
+    if (
+        getattr(answer, "action", None) != "accept"
+        or content.get("approve") is not True
+        or ctx.request_state != binding
+    ):
+        raise ToolError(_DENIED)
+    return None
 
 
 def create_server(
@@ -391,18 +430,20 @@ def create_server(
         confirm: Annotated[
             bool, Field(description="Must be true to proceed; wiping erases devices")
         ] = False,
-    ) -> OperationResult:
+    ) -> OperationResult | InputRequiredResult:
         """Wipe (factory reset) one or more devices, by UDID and/or device group.
 
         DESTRUCTIVE and irreversible. Requires confirm=true.
         """
-        await _authorize(
+        if pending := await _authorize(
             ctx,
             confirm,
             f"Wipe (factory reset) {_targets(deviceudids, groups)}? This cannot be undone.",
             "Refusing to wipe devices: pass confirm=true to acknowledge this "
             "erases the listed devices.",
-        )
+            {"deviceudids": deviceudids, "groups": groups},
+        ):
+            return pending
         return await mosyle.wipe_devices(deviceudids, groups)
 
     @mcp.tool(
@@ -425,18 +466,20 @@ def create_server(
             Field(description="Device group IDs to move to limbo", max_length=1000),
         ] = None,
         confirm: Annotated[bool, Field(description="Must be true to proceed")] = False,
-    ) -> OperationResult:
+    ) -> OperationResult | InputRequiredResult:
         """Unassign devices from their users (Mosyle's "limbo" state),
         by UDID and/or device group.
 
         Requires confirm=true.
         """
-        await _authorize(
+        if pending := await _authorize(
             ctx,
             confirm,
             f"Move {_targets(deviceudids, groups)} to limbo (unassign from their users)?",
             "Refusing to change devices to limbo: pass confirm=true to proceed.",
-        )
+            {"deviceudids": deviceudids, "groups": groups},
+        ):
+            return pending
         return await mosyle.change_to_limbo(deviceudids, groups)
 
     @mcp.tool(
@@ -708,17 +751,20 @@ def create_server(
         confirm: Annotated[
             bool, Field(description="Must be true to enable; enabling can lock out the owner")
         ] = False,
-    ) -> OperationResult:
+    ) -> OperationResult | InputRequiredResult:
         """Enable or disable MDM-initiated Activation Lock. Enabling requires confirm=true."""
-        if enable:
-            await _authorize(
+        if enable and (
+            pending := await _authorize(
                 ctx,
                 confirm,
                 f"Enable Activation Lock on {len(deviceudids)} device(s)? "
                 "It can lock the owner out.",
                 "Refusing to enable Activation Lock: pass confirm=true to acknowledge it "
                 "can lock the devices to the MDM account.",
+                {"deviceudids": deviceudids, "lost_message": lost_message},
             )
+        ):
+            return pending
         return await mosyle.set_activation_lock(
             deviceudids, enable=enable, lost_message=lost_message
         )
@@ -833,14 +879,16 @@ def create_server(
         os: _OS,
         unique_id: Annotated[str, Field(description="Attribute unique id")],
         confirm: Annotated[bool, Field(description="Must be true to proceed")] = False,
-    ) -> OperationResult:
+    ) -> OperationResult | InputRequiredResult:
         """Delete a custom attribute from every device. Requires confirm=true."""
-        await _authorize(
+        if pending := await _authorize(
             ctx,
             confirm,
             f"Delete custom attribute {unique_id!r} ({os}) from every device?",
             "Refusing to delete the attribute: pass confirm=true to proceed.",
-        )
+            {"os": os, "unique_id": unique_id},
+        ):
+            return pending
         return await mosyle.delete_custom_device_attribute(os=os, unique_id=unique_id)
 
     @mcp.tool(
@@ -881,14 +929,16 @@ def create_server(
         ctx: Context,
         name: Annotated[str, Field(description="Variable name")],
         confirm: Annotated[bool, Field(description="Must be true to proceed")] = False,
-    ) -> OperationResult:
+    ) -> OperationResult | InputRequiredResult:
         """Delete a custom variable. Requires confirm=true."""
-        await _authorize(
+        if pending := await _authorize(
             ctx,
             confirm,
             f"Delete custom variable {name!r}?",
             "Refusing to delete the variable: pass confirm=true to proceed.",
-        )
+            {"name": name},
+        ):
+            return pending
         return await mosyle.delete_custom_variable(name=name)
 
     # ------------------------------------------------------------------ logs

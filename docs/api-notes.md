@@ -33,8 +33,10 @@ Last researched: 2026-12-10.
 - Sources: official mirror `docs/02-devices-list.md`; earlier:
   terraform-provider-mosyle, PS-Mosyle, karpadiem gist, runZero.
 - Pagination: Mosyle reports **no total count** in the list response beyond
-  the row metadata (`rows`, `page`, `page_size`). The client walks pages and
-  stops on a repeated page.
+  the row metadata (`rows`, `page`, `page_size`). The client walks 1-based
+  pages until an empty page and stops on a repeated page; the same walk
+  serves `list_users`, `list_devicegroup` and `list_usergroup` (default 50
+  rows per page, so a single request truncates larger tenants).
 - Confidence: High.
 
 ### `POST /devices` — `operation: "update_device"`
@@ -70,8 +72,10 @@ Last researched: 2026-12-10.
 
 ### `POST /users` — `operation: "list_users"`
 
-- Optional `options: {"id": <userid>}` for a single user.
-- Sources: karpadiem gist, terraform-provider-mosyle. Confidence: High.
+- Optional `options: {"idusers": [<int>]}` filters to users (official mirror
+  `docs/19-users-list.md`; the older `id` option is no longer sent).
+- Sources: official mirror; karpadiem gist, terraform-provider-mosyle.
+  Confidence: High.
 
 ### `POST /users` — `operation: "create_user"`
 
@@ -80,8 +84,9 @@ Last researched: 2026-12-10.
 
 ### `POST /devicegroups` — `operation: "list_devicegroup"`
 
-- Source: terraform-provider-mosyle `data_source_device_groups.go`.
-- Confidence: Medium (single source; response key `devicegroups`).
+- Options: `os` (**required**; else `MISSING_DATA "Missing key: os"`), `page`.
+  Rows: `id`, `name`, `device_numbers` (official mirror
+  `docs/27-device-groups-list.md`). Confidence: High.
 
 ### `POST /usergroups` — `operation: "list_usergroup"`
 
@@ -103,6 +108,11 @@ Error envelopes:
 - 404 (unknown route): body `Ops, something happened!`
 - App-level: HTTP 200 with `status: "ERROR"` and `response[0].info`
   (karpadiem gist checks this).
+- Per-entry: top-level `status: "OK"` but `response[i].status` is a failure
+  code (`MISSING_DATA`, `DEVICES_NOTFOUND`, `USERID_EXISTS`, ... — the full
+  list from the official docs is `_FAILED_STATUSES` in `client.py`). Success
+  codes vary (`COMMAND_SENT`, `COMMAND_SENDED`, `DEVICE_UPDATED`), so the
+  client matches known failures. List operations treat `*_NOTFOUND` as empty.
 
 ## Device row fields
 
@@ -143,8 +153,8 @@ they are simply not exposed as tools yet:
 - `/devices` `lock_device`: `devices`, `pincode` (6 digits), optional
   `lockmessage` — matches the client exactly.
 - `/users` `list_users` options: `idusers` (array[int]), `types`,
-  `identifiers`, `idusergroups`, `names`, `name_like`, `emails`. The client's
-  single-user `id` option predates this doc and is unverified against it.
+  `identifiers`, `idusergroups`, `names`, `name_like`, `emails`. The client
+  sends `idusers` for single-user lookups.
 - `/users` `create_user`/`update_user`; `/usergroups` create/update/add/
   remove users; `/devicegroups` `get_info`, add/remove device.
 - `/adminlogs` — action logs list; body has **no `operation` key**: top-level

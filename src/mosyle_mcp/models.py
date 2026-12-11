@@ -57,11 +57,18 @@ class Device(_Lenient):
     deviceudid: str | None = None
     serial_number: str | None = None
     device_name: str | None = None
-    hostname: str | None = None
-    localhostname: str | None = None
+    # Official docs spell these HostName/LocalHostName/BuildVersion; terraform lowercases.
+    hostname: str | None = Field(
+        default=None, validation_alias=AliasChoices("hostname", "HostName")
+    )
+    localhostname: str | None = Field(
+        default=None, validation_alias=AliasChoices("localhostname", "LocalHostName")
+    )
     os: str | None = None
     osversion: str | None = None
-    buildversion: str | None = None
+    buildversion: str | None = Field(
+        default=None, validation_alias=AliasChoices("buildversion", "BuildVersion")
+    )
     device_model: str | None = None
     device_model_name: str | None = None
     model_name: str | None = None
@@ -153,13 +160,15 @@ class DeviceGroup(_Lenient):
     id: str | None = None
     name: str | None = None
     os: str | None = None
-    device_count: int | None = None
+    device_count: int | None = Field(
+        default=None, validation_alias=AliasChoices("device_count", "device_numbers")
+    )
 
 
 class UserGroup(_Lenient):
     """A user group row from the ``list_usergroup`` operation."""
 
-    id: str | None = None
+    id: str | None = Field(default=None, validation_alias=AliasChoices("id", "idusergroup"))
     name: str | None = None
 
 

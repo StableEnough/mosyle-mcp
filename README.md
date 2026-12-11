@@ -18,23 +18,26 @@ Python managed with [uv](https://docs.astral.sh/uv/).
 
 | Tool | Kind | Description |
 |------|------|-------------|
-| `list_devices` | read | List devices with filters (os, serials, UDIDs, tags, models, OS versions, paging) |
-| `list_all_devices` | read | Page through a full OS-family inventory |
-| `get_device` | read | Fetch one device by serial or UDID |
-| `list_users` | read | List Mosyle users |
-| `list_device_groups` | read | List device groups (Smart Groups) |
-| `list_user_groups` | read | List user groups |
+| `list_devices` | read | One page of devices for an OS family (`os` required by Mosyle), with filters |
+| `list_all_devices` | read | Every device of an OS family (walks all pages) |
+| `get_device` | read | Fetch one device by serial or UDID within an OS family |
+| `list_users` | read | All Mosyle users (walks all pages) |
+| `list_device_groups` | read | All device groups of an OS family; ids feed `groups` targeting |
+| `list_user_groups` | read | All user groups (walks all pages) |
 | `mosyle_status` | read | Report configuration state (never returns the token) |
 | `update_device` | write | Update asset tag / department / room / notes |
 | `lock_device` | write | Lock devices with a 6-digit passcode |
-| `restart_devices` | write | Restart devices |
+| `restart_devices` | write | Restart devices by UDID and/or device group |
+| `shutdown_devices` | write (destructive hint) | Shut down devices by UDID and/or device group |
 | `assign_device_user` | write | Pair users with devices |
 | `create_user` | write | Create an ENDUSER / GROUP_ADMIN / ADMIN |
-| `change_to_limbo` | write (confirm) | Move devices to limbo; requires `confirm=true` |
-| `wipe_devices` | write (confirm, DESTRUCTIVE) | Factory-reset devices; requires `confirm=true` |
+| `change_to_limbo` | write (confirm) | Unassign devices from their users; requires `confirm=true` |
+| `wipe_devices` | write (confirm, DESTRUCTIVE) | Factory-reset devices by UDID and/or group; requires `confirm=true` |
 
-Destructive tools carry MCP annotations (`destructiveHint`) and require an
-explicit `confirm=true` argument before any API call is made.
+Wipe and limbo require an explicit `confirm=true` argument before any API
+call is made; destructive tools carry the MCP `destructiveHint` annotation.
+Mosyle reports per-command failures (`DEVICES_NOTFOUND`, `MISSING_DATA`, ...)
+inside a successful-looking envelope; the server raises those as tool errors.
 
 ## Setup
 

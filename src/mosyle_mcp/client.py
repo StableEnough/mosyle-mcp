@@ -196,7 +196,7 @@ class MosyleClient:
     async def list_devices(
         self,
         *,
-        os: OSFamily | None = None,
+        os: OSFamily,
         serial_numbers: list[str] | None = None,
         deviceudids: list[str] | None = None,
         tags: list[str] | None = None,
@@ -205,15 +205,12 @@ class MosyleClient:
         page: int | None = None,
         page_size: int | None = None,
     ) -> list[Device]:
-        """List devices (``operation: list`` on ``/devices``).
+        """List one page of devices (``operation: list`` on ``/devices``).
 
-        Filter keys follow the terraform-provider-mosyle and PS-Mosyle
-        clients: ``os``, ``serial_numbers``, ``deviceudids``, ``tags``,
-        ``models``, ``osversions``, ``page``, ``page_size``.
+        ``os`` is required by the API (it answers ``Missing key: os``
+        otherwise). Pages are 1-based; the server default page size is 50.
         """
-        options: dict[str, Any] = {}
-        if os is not None:
-            options["os"] = os
+        options: dict[str, Any] = {"os": os}
         if serial_numbers:
             options["serial_numbers"] = serial_numbers
         if deviceudids:
@@ -231,42 +228,36 @@ class MosyleClient:
         body = await self._post("/devices", {"operation": "list", "options": options})
         return _extract_rows(body, "devices", Device)
 
-    async def list_all_devices(
-        self, *, os: OSFamily | None = None, page_size: int = 500
-    ) -> list[Device]:
-        """Page through every device of an OS family until an empty page.
+    async def list_all_devices(self, *, os: OSFamily, page_size: int = 500) -> list[Device]:
+        """Every device of an OS family, walking 1-based pages until an empty one."""
+        return await self._walk_pages(
+            "/devices", "list", "devices", Device, {"os": os, "page_size": page_size}
+        )
 
-        Mosyle serves 500 devices per page by default and reports no total,
-        so the walk's only exit is an empty page. A repeated page (server not
-        advancing) stops the walk rather than looping forever.
+    async def _walk_pages[T: BaseModel](
+        self, path: str, operation: str, key: str, model: type[T], options: dict[str, Any]
+    ) -> list[T]:
+        """Collect all pages of a list operation.
 
-        The page-numbering base is not documented and third-party evidence
-        contradicts itself (0-based vs 1-based). If the first page (0) comes
-        back empty, page 1 is probed once: rows there mean the server is
-        1-based and the walk restarts from 1.
+        Mosyle reports no reliable total, so the walk ends on an empty page.
+        A page identical to the previous one (server not advancing) also ends
+        it rather than looping forever.
         """
-        collected: list[Device] = []
-        seen_signatures: set[str] = set()
-        page = 0
-        base_probed = False
-        for _budget in range(_MAX_WALK_PAGES):
-            batch = await self.list_devices(os=os, page=page, page_size=page_size)
-            if not batch:
-                if not base_probed and page == 0:
-                    base_probed = True
-                    probe = await self.list_devices(os=os, page=1, page_size=page_size)
-                    if probe:
-                        page = 1
-                        continue
+        collected: list[T] = []
+        previous: list[T] | None = None
+        for page in range(1, _MAX_WALK_PAGES + 1):
+            body = await self._post(
+                path, {"operation": operation, "options": {**options, "page": page}}
+            )
+            batch = _extract_rows(body, key, model)
+            if not batch or batch == previous:
                 return collected
-            signature = ",".join(str(d.identifier) for d in batch)
-            if signature in seen_signatures:
-                return collected
-            seen_signatures.add(signature)
             collected.extend(batch)
-            page += 1
+            previous = batch
         _logger.warning(
-            "list_all_devices: hit %d-page walk cap; returning %d devices",
+            "%s %s: hit %d-page walk cap; returning %d rows",
+            path,
+            operation,
             _MAX_WALK_PAGES,
             len(collected),
         )
@@ -388,13 +379,10 @@ class MosyleClient:
         )
         return _operation_result(body)
 
-    async def list_users(self, *, iduser: str | None = None) -> list[User]:
-        """List users (``operation: list_users`` on ``/users``)."""
-        options: dict[str, Any] = {}
-        if iduser is not None:
-            options["id"] = iduser
-        body = await self._post("/users", {"operation": "list_users", "options": options})
-        return _extract_rows(body, "users", User)
+    async def list_users(self, *, iduser: int | None = None) -> list[User]:
+        """All users (``operation: list_users`` on ``/users``), every page."""
+        options: dict[str, Any] = {} if iduser is None else {"idusers": [iduser]}
+        return await self._walk_pages("/users", "list_users", "users", User, options)
 
     async def create_user(
         self, *, user_id: str, name: str, user_type: str = "ENDUSER", email: str | None = None
@@ -415,15 +403,15 @@ class MosyleClient:
         body = await self._post("/users", payload)
         return _operation_result(body)
 
-    async def list_device_groups(self) -> list[DeviceGroup]:
-        """List device groups (``operation: list_devicegroup`` on ``/devicegroups``)."""
-        body = await self._post("/devicegroups", {"operation": "list_devicegroup"})
-        return _extract_rows(body, "devicegroups", DeviceGroup)
+    async def list_device_groups(self, *, os: OSFamily) -> list[DeviceGroup]:
+        """All device groups of an OS family (``list_devicegroup``), every page."""
+        return await self._walk_pages(
+            "/devicegroups", "list_devicegroup", "devicegroups", DeviceGroup, {"os": os}
+        )
 
     async def list_user_groups(self) -> list[UserGroup]:
-        """List user groups (``operation: list_usergroup`` on ``/usergroups``)."""
-        body = await self._post("/usergroups", {"operation": "list_usergroup"})
-        return _extract_rows(body, "usergroups", UserGroup)
+        """All user groups (``operation: list_usergroup``), every page."""
+        return await self._walk_pages("/usergroups", "list_usergroup", "usergroups", UserGroup, {})
 
 
 # ------------------------------------------------------------------- helpers
@@ -444,6 +432,52 @@ def _json_or_empty(response: httpx2.Response) -> Any:
                 status_code=response.status_code,
             ) from None
         return {}
+
+
+# Per-entry failure codes from the official docs. Mosyle reports these inside an
+# envelope whose top-level status is still "OK"; success codes vary
+# (COMMAND_SENT, COMMAND_SENDED, DEVICE_UPDATED, ...), so failures are listed.
+_FAILED_STATUSES = frozenset(
+    {
+        "ERROR",
+        "MISSING_DATA",
+        "INVALID_DATA",
+        "WRONG_DATA",
+        "UNKNOWN_COLUMNS",
+        "DEVICES_NOTFOUND",
+        "NO_DEVICE_UPDATED",
+        "USERS_NOTFOUND",
+        "USERID_EXISTS",
+        "IDUSER_INVALID",
+        "USERGROUP_NOTFOUND",
+        "USERGROUP_EXISTS",
+        "USERGROUPPARENT_NOTFOUND",
+    }
+)
+# For list operations "not found" just means no rows.
+_NOT_FOUND_STATUSES = frozenset({"DEVICES_NOTFOUND", "USERS_NOTFOUND", "USERGROUP_NOTFOUND"})
+
+
+def _raise_for_entries(body: Any, entries: list[dict[str, Any]], *, listing: bool) -> None:
+    failed = any(
+        entry.get("status") in _FAILED_STATUSES
+        and not (listing and entry.get("status") in _NOT_FOUND_STATUSES)
+        for entry in entries
+    )
+    if failed:
+        # Describe every entry: a failure may sit beside commands that were sent.
+        raise MosyleAPIError(
+            "; ".join(_describe_entry(e) for e in entries if "status" in e), payload=body
+        )
+
+
+def _describe_entry(entry: dict[str, Any]) -> str:
+    text = str(entry["status"])
+    if entry.get("info"):
+        text += f": {entry['info']}"
+    if entry.get("devices_notfound"):
+        text += f" (not found: {', '.join(map(str, entry['devices_notfound']))})"
+    return text
 
 
 def _response_entries(body: Any) -> list[dict[str, Any]]:
@@ -470,7 +504,9 @@ def _extract_rows[T: BaseModel](body: Any, key: str, model: type[T]) -> list[T]:
     instead of looking like an empty fleet.
     """
     rows: list[T] = []
-    for entry in _response_entries(body):
+    entries = _response_entries(body)
+    _raise_for_entries(body, entries, listing=True)
+    for entry in entries:
         candidates = entry.get(key)
         if not isinstance(candidates, list) or not candidates:
             continue
@@ -495,6 +531,7 @@ def _extract_rows[T: BaseModel](body: Any, key: str, model: type[T]) -> list[T]:
 
 def _operation_result(body: Any) -> OperationResult:
     entries = _response_entries(body)
+    _raise_for_entries(body, entries, listing=False)
     status = body.get("status", "OK") if isinstance(body, dict) else "OK"
     first = entries[0] if entries else {}
     return OperationResult(

@@ -214,7 +214,7 @@ async def test_get_device_rejects_mismatched_serial() -> None:
     )
     server = build_server(mock)
     async with Client(server) as client:
-        result = await client.call_tool("get_device", {"identifier": "ZZZ"})
+        result = await client.call_tool("get_device", {"identifier": "ZZZ", "os": "mac"})
     assert (result.structured_content or {}).get("result") is None
 
 
@@ -253,7 +253,7 @@ async def test_auth_error_surfaces_as_tool_error() -> None:
     server = build_server(mock)
     async with Client(server) as client:
         with pytest.raises(ToolError, match="accessToken Required"):
-            await client.call_tool("list_devices", {})
+            await client.call_tool("list_devices", {"os": "mac"})
 
 
 async def test_status_tool_never_leaks_token() -> None:
@@ -282,13 +282,13 @@ async def test_get_device_falls_back_to_udid() -> None:
     mock = MosyleMock({"/v1/devices": route})
     server = build_server(mock)
     async with Client(server) as client:
-        result = await client.call_tool("get_device", {"identifier": "UDID-9"})
+        result = await client.call_tool("get_device", {"identifier": "UDID-9", "os": "mac"})
     device = (result.structured_content or {}).get("result")
     assert isinstance(device, dict)
     assert device["deviceudid"] == "UDID-9"
     # Query order: serial filter first, UDID filter second.
-    assert mock.bodies[0]["options"] == {"serial_numbers": ["UDID-9"]}
-    assert mock.bodies[1]["options"] == {"deviceudids": ["UDID-9"]}
+    assert mock.bodies[0]["options"] == {"os": "mac", "serial_numbers": ["UDID-9"]}
+    assert mock.bodies[1]["options"] == {"os": "mac", "deviceudids": ["UDID-9"]}
 
 
 async def test_assign_device_user_normalizes_keys() -> None:

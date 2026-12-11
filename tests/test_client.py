@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import json
 
 import httpx2
 import pytest
@@ -26,7 +27,7 @@ def make_client(mock: MosyleMock, **kwargs: object) -> MosyleClient:
 async def test_list_devices_sends_operation_and_parses_rows() -> None:
     mock = MosyleMock({"/v1/devices": mosyle_ok([{"devices": [DEVICE_ROW]}])})
     async with make_client(mock) as client:
-        devices = await client.list_devices(os="mac", page=0, page_size=100)
+        devices = await client.list_devices(os="mac", page=1, page_size=100)
     assert len(devices) == 1
     device = devices[0]
     assert isinstance(device, Device)
@@ -42,7 +43,7 @@ async def test_list_devices_sends_operation_and_parses_rows() -> None:
     body = mock.bodies[0]
     assert body["operation"] == "list"
     assert body["options"]["os"] == "mac"
-    assert body["options"]["page"] == 0
+    assert body["options"]["page"] == 1
     assert body["options"]["page_size"] == 100
     # auth header
     assert mock.requests[0].headers["accesstoken"] == "tok***"
@@ -51,7 +52,7 @@ async def test_list_devices_sends_operation_and_parses_rows() -> None:
 async def test_list_devices_skips_invalid_rows() -> None:
     mock = MosyleMock({"/v1/devices": mosyle_ok([{"devices": [DEVICE_ROW, "not-a-dict", None]}])})
     async with make_client(mock) as client:
-        devices = await client.list_devices()
+        devices = await client.list_devices(os="mac")
     assert len(devices) == 1
 
 
@@ -71,7 +72,7 @@ async def test_list_all_devices_pages_until_empty() -> None:
 
     mock = MosyleMock({"/v1/devices": route})
     async with make_client(mock) as client:
-        devices = await client.list_all_devices(page_size=500)
+        devices = await client.list_all_devices(os="mac", page_size=500)
     assert [d.identifier for d in devices] == ["U1", "U2"]
     assert call_count["n"] == 3
 
@@ -84,7 +85,7 @@ async def test_list_all_devices_stops_on_repeated_page() -> None:
 
     mock = MosyleMock({"/v1/devices": route})
     async with make_client(mock) as client:
-        devices = await client.list_all_devices()
+        devices = await client.list_all_devices(os="mac")
     assert len(devices) == 1  # second identical page stops the walk
 
 
@@ -118,7 +119,7 @@ async def test_login_captures_bearer_and_uses_it() -> None:
         result = await client.login()
         assert result.email == "admin@example.com"
         assert result.userid == "42"
-        await client.list_devices()
+        await client.list_devices(os="mac")
     assert mock.bodies[0] == {"email": "admin@example.com", "password": "pw"}
 
 
@@ -132,14 +133,14 @@ async def test_basic_auth_fallback_without_login() -> None:
         {"/v1/login": lambda req: httpx2.Response(200, json={}), "/v1/devices": devices_route}
     )
     async with make_client(mock, email="admin@example.com", password="pw") as client:
-        await client.list_devices()
+        await client.list_devices(os="mac")
 
 
 async def test_401_raises_auth_error() -> None:
     mock = MosyleMock({"/v1/devices": (401, {"error": "accessToken Required"})})
     async with make_client(mock) as client:
         with pytest.raises(MosyleAuthError) as exc_info:
-            await client.list_devices()
+            await client.list_devices(os="mac")
     assert "accessToken Required" in str(exc_info.value)
 
 
@@ -147,7 +148,7 @@ async def test_http_error_raises_api_error_with_payload() -> None:
     mock = MosyleMock({"/v1/devices": (500, {"message": "boom"})})
     async with make_client(mock) as client:
         with pytest.raises(MosyleAPIError) as exc_info:
-            await client.list_devices()
+            await client.list_devices(os="mac")
     assert exc_info.value.status_code == 500
     assert exc_info.value.payload == {"message": "boom"}
 
@@ -158,7 +159,7 @@ async def test_app_level_error_status_raises() -> None:
     )
     async with make_client(mock) as client:
         with pytest.raises(MosyleAPIError):
-            await client.list_devices()
+            await client.list_devices(os="mac")
 
 
 async def test_lock_device_payload() -> None:
@@ -215,7 +216,7 @@ async def test_device_groups_and_user_groups() -> None:
         }
     )
     async with make_client(mock) as client:
-        groups = await client.list_device_groups()
+        groups = await client.list_device_groups(os="mac")
         ugroups = await client.list_user_groups()
     assert groups[0].name == "Labs"
     assert ugroups[0].name == "Staff"
@@ -226,28 +227,93 @@ async def test_missing_token_raises() -> None:
         MosyleClient("")
 
 
-async def test_list_all_devices_handles_one_based_pages() -> None:
-    """Page 0 empty but page 1 populated => server is 1-based; walk must restart."""
-    call_pages: list[int] = []
+async def test_list_users_walks_all_pages_from_one() -> None:
+    """Directory lists page like devices: 1-based, until an empty page."""
+    pages: list[int] = []
 
     def route(req: httpx2.Request) -> httpx2.Response:
-        import json
+        page = json.loads(req.content)["options"]["page"]
+        pages.append(page)
+        if page >= 3:
+            return httpx2.Response(200, json=mosyle_ok([{"users": []}]))
+        return httpx2.Response(
+            200, json=mosyle_ok([{"users": [{**USER_ROW, "iduser": str(page)}]}])
+        )
 
-        body = json.loads(req.content) if req.content else {}
-        page = body.get("options", {}).get("page", 0)
-        call_pages.append(page)
-        if page == 0:
-            return httpx2.Response(200, json=mosyle_ok([{"devices": []}]))
-        if page >= 3:  # walk terminates once the server reports no more rows
-            return httpx2.Response(200, json=mosyle_ok([{"devices": []}]))
-        row = {**DEVICE_ROW, "deviceudid": f"U{page}", "serial_number": f"S{page}"}
-        return httpx2.Response(200, json=mosyle_ok([{"devices": [row]}]))
-
-    mock = MosyleMock({"/v1/devices": route})
+    mock = MosyleMock({"/v1/users": route})
     async with make_client(mock) as client:
-        devices = await client.list_all_devices()
-    assert [d.identifier for d in devices] == ["U1", "U2"]
-    assert call_pages == [0, 1, 1, 2, 3]  # probed 0, probed 1, walk restarted at 1 to empty
+        users = await client.list_users(iduser=7)
+    assert [u.iduser for u in users] == ["1", "2"]
+    assert pages == [1, 2, 3]
+    assert mock.bodies[0]["options"] == {"idusers": [7], "page": 1}
+
+
+async def test_command_failure_entry_raises_with_detail() -> None:
+    """Mosyle wraps command failures in a top-level OK; they must not read as success."""
+    failure = {
+        "devices_notfound": ["TYPO"],
+        "status": "DEVICES_NOTFOUND",
+        "info": "No devices found",
+    }
+    mock = MosyleMock({"/v1/devices": mosyle_ok([{"status": "COMMAND_SENT"}, failure])})
+    async with make_client(mock) as client:
+        with pytest.raises(MosyleAPIError) as excinfo:
+            await client.wipe_devices(["U1", "TYPO"])
+    # The sent part of a partial failure stays visible.
+    assert (
+        str(excinfo.value) == "COMMAND_SENT; DEVICES_NOTFOUND: No devices found (not found: TYPO)"
+    )
+
+
+async def test_command_success_codes_pass() -> None:
+    mock = MosyleMock({"/v1/devices": mosyle_ok([{"status": "COMMAND_SENDED"}])})
+    async with make_client(mock) as client:
+        result = await client.restart_devices(["U1"])
+    assert result.entries == [{"status": "COMMAND_SENDED"}]
+
+
+async def test_list_missing_data_raises_but_not_found_is_empty() -> None:
+    missing = {"status": "MISSING_DATA", "info": "Missing key: os"}
+    mock = MosyleMock({"/v1/devicegroups": mosyle_ok([missing])})
+    async with make_client(mock) as client:
+        with pytest.raises(MosyleAPIError, match="Missing key: os"):
+            await client.list_device_groups(os="mac")
+    mock = MosyleMock({"/v1/devices": mosyle_ok([{"status": "DEVICES_NOTFOUND"}])})
+    async with make_client(mock) as client:
+        assert await client.list_devices(os="ios", serial_numbers=["NOPE"]) == []
+
+
+async def test_redirect_is_not_success() -> None:
+    mock = MosyleMock({"/v1/devices": lambda req: httpx2.Response(301)})
+    async with make_client(mock) as client:
+        with pytest.raises(MosyleAPIError, match="HTTP 301"):
+            await client.wipe_devices(["U1"])
+
+
+async def test_official_doc_field_spellings_populate_models() -> None:
+    lowercase = {"hostname", "buildversion"}
+    row = {k: v for k, v in DEVICE_ROW.items() if k not in lowercase}
+    row |= {"device_name": None, "HostName": "lab-mac", "BuildVersion": "20D67"}
+    mock = MosyleMock(
+        {
+            "/v1/devices": mosyle_ok([{"devices": [row]}]),
+            "/v1/devicegroups": lambda req: httpx2.Response(
+                200,
+                json=mosyle_ok(
+                    [{"devicegroups": [{"id": "13", "name": "G", "device_numbers": "4"}]}]
+                    if json.loads(req.content)["options"]["page"] == 1
+                    else []
+                ),
+            ),
+        }
+    )
+    async with make_client(mock) as client:
+        device = (await client.list_devices(os="mac"))[0]
+        groups = await client.list_device_groups(os="mac")
+    assert device.hostname == "lab-mac"
+    assert device.buildversion == "20D67"
+    assert device.display_name == "lab-mac"
+    assert groups[0].device_count == 4
 
 
 async def test_login_failure_surfaces_as_auth_error() -> None:
@@ -274,14 +340,14 @@ async def test_app_level_error_surfaces_info_field() -> None:
     )
     async with make_client(mock) as client:
         with pytest.raises(MosyleAPIError, match="device not found"):
-            await client.list_devices()
+            await client.list_devices(os="mac")
 
 
 async def test_non_json_success_body_raises() -> None:
     mock = MosyleMock({"/v1/devices": lambda req: httpx2.Response(200, text="<html>oops</html>")})
     async with make_client(mock) as client:
         with pytest.raises(MosyleAPIError, match="non-JSON"):
-            await client.list_devices()
+            await client.list_devices(os="mac")
 
 
 async def test_operation_result_parses_paging_metadata() -> None:
@@ -306,7 +372,11 @@ async def test_concurrent_first_calls_login_once() -> None:
 
     mock = MosyleMock({"/v1/login": login_route, "/v1/devices": mosyle_ok([{"devices": []}])})
     async with make_client(mock, email="admin@example.com", password="pw") as client:
-        await asyncio.gather(client.list_devices(), client.list_devices(), client.list_devices())
+        await asyncio.gather(
+            client.list_devices(os="mac"),
+            client.list_devices(os="mac"),
+            client.list_devices(os="mac"),
+        )
     assert login_calls["n"] == 1
 
 
@@ -320,8 +390,8 @@ async def test_login_without_session_token_not_retried() -> None:
 
     mock = MosyleMock({"/v1/login": login_route, "/v1/devices": mosyle_ok([{"devices": []}])})
     async with make_client(mock, email="admin@example.com", password="pw") as client:
-        await client.list_devices()
-        await client.list_devices()
+        await client.list_devices(os="mac")
+        await client.list_devices(os="mac")
     assert login_calls["n"] == 1
     # Falls back to Basic auth on operation requests
     assert mock.requests[1].headers["Authorization"].startswith("Basic ")
@@ -345,7 +415,7 @@ async def test_expired_session_relogin_retries_once() -> None:
 
     mock = MosyleMock({"/v1/login": login_route, "/v1/devices": op_route})
     async with make_client(mock, email="admin@example.com", password="pw") as client:
-        devices = await client.list_devices()
+        devices = await client.list_devices(os="mac")
     assert devices == []
     assert login_calls["n"] == 2  # initial login + one re-login after expiry
     assert op_calls["n"] == 2
@@ -364,8 +434,8 @@ async def test_transient_login_failure_retried_next_call() -> None:
     mock = MosyleMock({"/v1/login": login_route, "/v1/devices": mosyle_ok([{"devices": []}])})
     client = make_client(mock, email="admin@example.com", password="pw")
     with pytest.raises(MosyleAPIError):
-        await client.list_devices()
-    devices = await client.list_devices()
+        await client.list_devices(os="mac")
+    devices = await client.list_devices(os="mac")
     assert devices == []
     assert login_calls["n"] == 2
     await client.aclose()
@@ -395,8 +465,8 @@ async def test_relogin_without_bearer_rearms_for_next_call() -> None:
     mock = MosyleMock({"/v1/login": login_route, "/v1/devices": op_route})
     client = make_client(mock, email="admin@example.com", password="pw")
     with pytest.raises(MosyleAuthError):
-        await client.list_devices()  # retry with Basic-style headers 401s again
-    devices = await client.list_devices()  # sentinel re-armed: fresh login
+        await client.list_devices(os="mac")  # retry with Basic-style headers 401s again
+    devices = await client.list_devices(os="mac")  # sentinel re-armed: fresh login
     assert devices == []
     assert login_calls["n"] == 3
     await client.aclose()
@@ -407,7 +477,7 @@ async def test_device_row_with_int_userid_is_not_dropped() -> None:
     row = {**DEVICE_ROW, "userid": 4837209}
     mock = MosyleMock({"/v1/devices": mosyle_ok([{"devices": [row]}])})
     async with make_client(mock) as client:
-        devices = await client.list_devices()
+        devices = await client.list_devices(os="mac")
     assert len(devices) == 1
     assert devices[0].userid == "4837209"
 
@@ -417,7 +487,7 @@ async def test_device_row_with_overflow_epoch_is_not_dropped() -> None:
     row = {**DEVICE_ROW, "date_enroll": "99999999999999999999"}
     mock = MosyleMock({"/v1/devices": mosyle_ok([{"devices": [row]}])})
     async with make_client(mock) as client:
-        devices = await client.list_devices()
+        devices = await client.list_devices(os="mac")
     assert len(devices) == 1
     assert devices[0].date_enroll is None
 

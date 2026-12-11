@@ -52,7 +52,7 @@ def raise_for_response(response: httpx2.Response) -> None:
     whose ``status`` field is not ``"OK"`` is an application-level failure
     and also raises :class:`MosyleAPIError`.
     """
-    if response.status_code >= 400:
+    if not response.is_success:
         payload = _safe_json(response)
         message = _error_message(payload) or f"HTTP {response.status_code}"
         if response.status_code == 401:

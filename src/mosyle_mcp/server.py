@@ -40,14 +40,19 @@ MOSYLE_ACCESS_TOKEN (required), optionally MOSYLE_EMAIL and MOSYLE_PASSWORD for
 session-based login, MOSYLE_BASE_URL, MOSYLE_TIMEOUT.
 
 Typical flow:
-- list_devices / list_all_devices to inventory devices (filter by os, tags, serials)
-- list_users / list_device_groups / list_user_groups for directory data
+- list_devices / list_all_devices to inventory devices (os is required by Mosyle)
+- list_users / list_device_groups / list_user_groups for directory data; device group
+  ids feed the groups argument of the device commands
 - lock_device, restart_devices, update_device for day-to-day actions
-- wipe_devices and change_to_limbo are destructive and require confirm=true
+- wipe_devices and change_to_limbo require confirm=true; shutdown_devices is not gated
 
 All tool results are typed Pydantic models. API errors surface as tool errors
 with Mosyle's own message.
 """
+
+_OS = Annotated[
+    OSFamily, Field(description="OS family (required by Mosyle): mac, ios, tvos, visionos")
+]
 
 
 def _wrap_client_errors(func: Any) -> Any:
@@ -101,9 +106,7 @@ def create_server(
     )
     @_wrap_client_errors
     async def list_devices(
-        os: Annotated[
-            OSFamily | None, Field(description="OS family filter: mac, ios, tvos, visionos")
-        ] = None,
+        os: _OS,
         serial_numbers: Annotated[
             list[str] | None, Field(description="Filter by serial numbers", max_length=1000)
         ] = None,
@@ -119,11 +122,9 @@ def create_server(
         osversions: Annotated[
             list[str] | None, Field(description="Filter by OS versions", max_length=1000)
         ] = None,
-        page: Annotated[
-            int | None, Field(description="Page number (base 0 or 1, see docs)")
-        ] = None,
+        page: Annotated[int | None, Field(description="Page number, 1-based", ge=1)] = None,
         page_size: Annotated[
-            int | None, Field(description="Devices per page (Mosyle default 500)", ge=1, le=2000)
+            int | None, Field(description="Devices per page (Mosyle default 50)", ge=1, le=2000)
         ] = None,
     ) -> list[Device]:
         """List managed Apple devices with optional filters.
@@ -154,11 +155,9 @@ def create_server(
     )
     @_wrap_client_errors
     async def list_all_devices(
-        os: Annotated[
-            OSFamily | None, Field(description="OS family filter: mac, ios, tvos, visionos")
-        ] = None,
+        os: _OS,
         page_size: Annotated[
-            int, Field(description="Devices per page (Mosyle default 500)", ge=1, le=2000)
+            int, Field(description="Devices per request page", ge=1, le=2000)
         ] = 500,
     ) -> list[Device]:
         """Page through the full device inventory of an OS family.
@@ -180,6 +179,7 @@ def create_server(
     @_wrap_client_errors
     async def get_device(
         identifier: Annotated[str, Field(description="Device serial number or UDID")],
+        os: _OS,
     ) -> Device | None:
         """Fetch a single device by serial number or UDID.
 
@@ -187,12 +187,12 @@ def create_server(
         the filter and returns a device whose serial/UDID differs from the
         requested identifier (the returned row is verified before use).
         """
-        devices = await mosyle.list_devices(serial_numbers=[identifier])
+        devices = await mosyle.list_devices(os=os, serial_numbers=[identifier])
         if not devices or identifier not in (
             devices[0].serial_number or "",
             devices[0].deviceudid or "",
         ):
-            devices = await mosyle.list_devices(deviceudids=[identifier])
+            devices = await mosyle.list_devices(os=os, deviceudids=[identifier])
         if devices and identifier not in (
             devices[0].serial_number or "",
             devices[0].deviceudid or "",
@@ -329,7 +329,7 @@ def create_server(
         ] = None,
         confirm: Annotated[bool, Field(description="Must be true to proceed")] = False,
     ) -> OperationResult:
-        """Move devices to limbo (retires them from active management),
+        """Unassign devices from their users (Mosyle's "limbo" state),
         by UDID and/or device group.
 
         Requires confirm=true.
@@ -377,9 +377,11 @@ def create_server(
     )
     @_wrap_client_errors
     async def list_users(
-        iduser: Annotated[str | None, Field(description="Filter to one user id")] = None,
+        iduser: Annotated[
+            int | None, Field(description="Filter to one internal Mosyle user id")
+        ] = None,
     ) -> list[User]:
-        """List Mosyle users (directory accounts and admins)."""
+        """List all Mosyle users (directory accounts and admins), every page."""
         return await mosyle.list_users(iduser=iduser)
 
     @mcp.tool(
@@ -411,9 +413,9 @@ def create_server(
         annotations={"title": "List device groups", "readOnlyHint": True, "openWorldHint": True},
     )
     @_wrap_client_errors
-    async def list_device_groups() -> list[DeviceGroup]:
-        """List device groups (Smart Groups)."""
-        return await mosyle.list_device_groups()
+    async def list_device_groups(os: _OS) -> list[DeviceGroup]:
+        """List all device groups of an OS family; their ids target device commands."""
+        return await mosyle.list_device_groups(os=os)
 
     @mcp.tool(
         name="list_user_groups",
@@ -421,7 +423,7 @@ def create_server(
     )
     @_wrap_client_errors
     async def list_user_groups() -> list[UserGroup]:
-        """List user groups."""
+        """List all user groups."""
         return await mosyle.list_user_groups()
 
     # --------------------------------------------------------------- misc

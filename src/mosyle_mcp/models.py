@@ -95,7 +95,9 @@ class Device(_Lenient):
     needosupdate: str | None = None
     lostmode_status: str | None = None
     vpn_status: str | None = None
-    activation_bypass: str | None = None
+    # Activation Lock bypass codes unlock stolen devices: parsed, never sent to the model.
+    activation_bypass: str | None = Field(default=None, exclude=True)
+    activation_bypass_mdm: str | None = Field(default=None, exclude=True)
 
     date_enroll: str | None = None
     date_last_beat: str | None = None

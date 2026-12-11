@@ -56,6 +56,11 @@ class Settings:
                 "Mosyle Business admin console under Organization > Integrations "
                 "> Mosyle API Integration, then export it before starting the server."
             )
+        # An embedded newline makes h11 echo the whole header value in its error text.
+        if not (token.isascii() and token.isprintable()):
+            raise MosyleAuthError(
+                "MOSYLE_ACCESS_TOKEN contains control or non-ASCII characters; re-copy the token."
+            )
         email = (source.get("MOSYLE_EMAIL") or "").strip() or None
         password = source.get("MOSYLE_PASSWORD") or None
         if bool(email) != bool(password):
@@ -64,6 +69,8 @@ class Settings:
                 "(session-based authentication), or both omitted (token-only auth)."
             )
         base_url = (source.get("MOSYLE_BASE_URL") or "").strip() or DEFAULT_BASE_URL
+        if not base_url.lower().startswith("https://"):
+            raise MosyleAuthError("MOSYLE_BASE_URL must be an https:// URL")
         try:
             timeout = float(source.get("MOSYLE_TIMEOUT", "30"))
         except ValueError as exc:

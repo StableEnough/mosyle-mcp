@@ -58,6 +58,17 @@ def test_password_whitespace_preserved() -> None:
     assert settings.password == " pw "
 
 
+def test_settings_rejects_token_with_control_chars() -> None:
+    with pytest.raises(MosyleAuthError, match="control") as excinfo:
+        Settings.from_env({"MOSYLE_ACCESS_TOKEN": "FAKE-A\nFAKE-B"})
+    assert "FAKE" not in str(excinfo.value)
+
+
+def test_settings_rejects_plain_http_base_url() -> None:
+    with pytest.raises(MosyleAuthError, match="https"):
+        Settings.from_env({"MOSYLE_ACCESS_TOKEN": "tok", "MOSYLE_BASE_URL": "http://x/v1"})
+
+
 def test_settings_repr_redacts_secrets() -> None:
     settings = Settings.from_env(
         {"MOSYLE_ACCESS_TOKEN": "sec***", "MOSYLE_EMAIL": "a@b.c", "MOSYLE_PASSWORD": "pw"},

@@ -99,7 +99,8 @@ async def test_injected_client_redirect_invariant() -> None:
 
 
 async def test_list_devices_tool_roundtrip() -> None:
-    mock = MosyleMock({"/v1/devices": mosyle_ok([{"devices": [DEVICE_ROW]}])})
+    row = {**DEVICE_ROW, "activation_bypass": "FAKE-BYPASS", "activation_bypass_mdm": "FAKE-MDM"}
+    mock = MosyleMock({"/v1/devices": mosyle_ok([{"devices": [row]}])})
     server = build_server(mock)
     async with Client(server) as client:
         result = await client.call_tool("list_devices", {"os": "mac", "page_size": 10})
@@ -108,6 +109,8 @@ async def test_list_devices_tool_roundtrip() -> None:
     assert len(rows) == 1
     assert rows[0]["serial_number"] == "SERIAL-1"
     assert mock.bodies[0]["options"]["os"] == "mac"
+    assert "FAKE-BYPASS" not in str(result.content) and "FAKE-MDM" not in str(result.content)
+    assert "activation_bypass" not in rows[0] and "activation_bypass_mdm" not in rows[0]
 
 
 async def test_wipe_requires_confirm() -> None:

@@ -73,7 +73,7 @@ auth (the `accesstoken` header alone).
 Optional overrides:
 
 ```bash
-export MOSYLE_BASE_URL="https://businessapi.mosyle.com/v1"  # regional/self-hosted
+export MOSYLE_BASE_URL="https://businessapi.mosyle.com/v1"  # regional; https only
 export MOSYLE_TIMEOUT=30                                     # per-request seconds
 ```
 

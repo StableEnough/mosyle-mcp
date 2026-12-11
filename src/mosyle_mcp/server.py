@@ -96,6 +96,8 @@ def create_server(
         name="mosyle",
         version="0.1.0",
         instructions=_INSTRUCTIONS,
+        # Unexpected exceptions (transport libraries) can echo request data; ToolError still shows.
+        mask_error_details=True,
     )
     mcp._mosyle_client = mosyle  # type: ignore[attr-defined]  # lifecycle hook for run()
     # ------------------------------------------------------------- devices
@@ -231,7 +233,7 @@ def create_server(
         deviceudids: Annotated[
             list[str], Field(description="Device UDIDs to lock", min_length=1, max_length=1000)
         ],
-        pin_code: Annotated[str, Field(description="6-digit passcode", pattern=r"^\d{6}$")],
+        pin_code: Annotated[str, Field(description="6-digit passcode", pattern=r"^[0-9]{6}$")],
         message: Annotated[
             str | None, Field(description="Message shown on the locked device")
         ] = None,

@@ -17,3 +17,7 @@ dist/
 # Env files (never commit credentials)
 .env
 .env.*
+.envrc
+.mcp.json
+*.pem
+*.key

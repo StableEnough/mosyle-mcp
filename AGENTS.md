@@ -28,7 +28,12 @@ httpx2`), Pydantic v2.
   require `confirm=true` at the tool layer. Never add a path that calls the
   client's wipe/limbo methods without that gate.
 - **Never log or return the access token.** `mosyle_status` is the model:
-  report `token_configured: true`, never the value.
+  report `token_configured: true`, never the value. `MOSYLE_BASE_URL` must
+  be https; `mask_error_details=True` keeps library exception text out of
+  tool output.
+- **Activation Lock bypass codes never reach tool output.** `Device`
+  excludes `activation_bypass`/`activation_bypass_mdm` from serialization;
+  keep any new secret-bearing field excluded the same way.
 
 ## Architecture map
 

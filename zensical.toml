@@ -1,0 +1,10 @@
+[project]
+site_name = "Mosyle MCP"
+site_url = "https://stableenough.github.io/mosyle-mcp/"
+repo_url = "https://github.com/StableEnough/mosyle-mcp"
+strict = true
+nav = [
+    { "Overview" = "index.md" },
+    { "Agent setup" = "agent-setup.md" },
+    { "API notes" = "api-notes.md" },
+]

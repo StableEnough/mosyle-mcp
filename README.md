@@ -12,6 +12,8 @@
 An MCP (Model Context Protocol) server for the [Mosyle Business API](https://business.mosyle.com/) —
 Apple device management (macOS, iOS, iPadOS, tvOS, visionOS) over Model Context Protocol.
 
+**[Documentation](https://stableenough.github.io/mosyle-mcp/)** — agent setup and API notes.
+
 Built with [FastMCP](https://gofastmcp.com/), [httpx2](https://github.com/pydantic/httpx2)
 (Pydantic's maintained fork of httpx), and [Pydantic v2](https://docs.pydantic.dev/) models.
 Python managed with [uv](https://docs.astral.sh/uv/).
